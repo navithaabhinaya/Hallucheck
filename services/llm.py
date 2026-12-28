@@ -11,6 +11,7 @@ The one place that talks to an LLM: Gemini (default), Groq or Ollama.
 import hashlib
 import json
 import time
+import warnings
 
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -56,6 +57,8 @@ def _chat_model(max_tokens: int = 900, schema: dict | None = None):
                           reasoning=False, num_ctx=config.OLLAMA_CONTEXT, num_predict=max_tokens,
                           num_gpu=config.OLLAMA_GPU_LAYERS, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
     from langchain_google_genai import ChatGoogleGenerativeAI
+    # Newer Gemini models ignore temperature and warn about it on every call.
+    warnings.filterwarnings("ignore", message=".*fixed sampling defaults")
     return ChatGoogleGenerativeAI(model=config.MODEL_NAME, google_api_key=config.GEMINI_API_KEY, temperature=0,
                                   max_retries=0, timeout=config.LLM_TIMEOUT_SECONDS)
 
