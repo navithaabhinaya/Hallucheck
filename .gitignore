@@ -10,6 +10,12 @@ mlflow.db
 .idea/
 .pytest_cache/
 
+# Frontend
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+
 # Local working files
 data/benchmarks/
 docs/design/

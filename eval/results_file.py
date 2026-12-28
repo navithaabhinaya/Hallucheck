@@ -16,6 +16,12 @@ def load() -> dict:
     return json.loads(PATH.read_text()) if PATH.exists() else {}
 
 
+def load_benchmarks() -> dict:
+    """Scores on public datasets, written by the eval.benchmark_* scripts."""
+    return {p.stem.removeprefix("benchmark_"): json.loads(p.read_text())
+            for p in sorted(PATH.parent.glob("benchmark_*.json"))}
+
+
 def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
     keep = ("cases", "total", "accuracy", "precision", "recall", "f1", "splits")
     everything = load()
