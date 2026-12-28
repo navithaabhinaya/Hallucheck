@@ -1,5 +1,5 @@
 """
-Central config for CodeCheck.
+Central config for HalluCheck.
 """
 
 import os
@@ -15,9 +15,3 @@ PROMPT_VERSION = "v1"
 # Timeout for live PyPI lookups (fabricated-API checking) — keep short so a
 # slow/unreachable network doesn't stall the whole verification pipeline.
 PYPI_LOOKUP_TIMEOUT_SECONDS = 5
-
-STDLIB_MODULES = {
-    "os", "sys", "re", "json", "math", "random", "datetime", "time",
-    "collections", "itertools", "functools", "typing", "pathlib",
-    "subprocess", "logging", "unittest", "argparse", "csv", "sqlite3",
-}

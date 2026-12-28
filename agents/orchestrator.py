@@ -1,14 +1,17 @@
 """
 Orchestrator (Stage 2, final piece)
 
-Wires spec_parser -> code_analyzer -> [fabricated_api_checker, scope_creep_checker]
-into one unified LangGraph pipeline, producing a single combined verdict
+Wires code_analyzer -> spec_parser -> [fabricated_api_checker, scope_creep_checker,
+spec_deviation_checker] into one unified LangGraph pipeline, producing a single combined verdict
 instead of running each script separately by hand.
 
 Design decisions worth defending in an interview:
 
-- Uses LangGraph's StateGraph, not a plain function chain, even though the
-  current flow is linear. Why: (1) it makes the pipeline's structure
+- Code analysis runs first because it is free and local. If the code does not
+  parse, the graph ends there: the syntax error is the finding, no checker
+  could say anything meaningful, and no LLM call is spent.
+
+- Uses LangGraph's StateGraph, not a plain function chain. Why: (1) it makes the pipeline's structure
   explicit and inspectable -- each node is a named step with clear
   input/output, rather than implicit call-order buried in a function body;
   (2) it sets up the project to add branching/looping later (e.g. a
@@ -18,8 +21,7 @@ Design decisions worth defending in an interview:
   deliberate, consistent architectural choice across the portfolio, not
   a different tool per project.
 
-- The two verifier checks (fabricated_api_checker, scope_creep_checker)
-  run as SEPARATE nodes, not merged into one step. This matters because
+- The verifier checks run as SEPARATE nodes, not merged into one step. This matters because
   they are fundamentally different kinds of checks -- deterministic vs.
   LLM-judgment -- and keeping them as distinct nodes means a future
   reader (or interviewer) can see that distinction directly in the graph
@@ -54,7 +56,9 @@ class PipelineState(TypedDict):
     test_cases: Optional[List[TestCase]]  # optional -- deviation checker falls back to LLM-judge without these
 
     parsed_spec: Optional[ParsedSpec]
+    spec_parse_error: Optional[str]
     code_analysis: Optional[CodeAnalysis]
+    syntax_error: Optional[str]
 
     import_results: Optional[List[ImportCheckResult]]
     call_results: Optional[List[CallCheckResult]]
@@ -67,16 +71,22 @@ class PipelineState(TypedDict):
     spec_deviation_error: Optional[str]
 
 
+SPEC_UNAVAILABLE = "Not run, because the spec could not be parsed"
+
+
 def node_parse_spec(state: PipelineState) -> dict:
-    """Node 1: parse the plain-English spec into structured criteria."""
-    parsed = parse_spec(state["spec_text"])
-    return {"parsed_spec": parsed}
+    """Node 2: parse the plain-English spec into structured criteria."""
+    try:
+        return {"parsed_spec": parse_spec(state["spec_text"])}
+    except Exception as e:
+        # The fabricated-API check does not need the spec, so keep going.
+        return {"spec_parse_error": str(e)}
 
 
 def node_analyze_code(state: PipelineState) -> dict:
-    """Node 2: extract functions/imports/calls from the generated code (no LLM)."""
+    """Node 1: extract functions/imports/calls from the generated code (no LLM)."""
     analysis = analyze_code(state["code_text"])
-    return {"code_analysis": analysis}
+    return {"code_analysis": analysis, "syntax_error": analysis.syntax_error}
 
 
 def node_check_fabricated_apis(state: PipelineState) -> dict:
@@ -94,6 +104,8 @@ def node_check_fabricated_apis(state: PipelineState) -> dict:
 
 def node_check_scope_creep(state: PipelineState) -> dict:
     """Node 3b: LLM-judgment check -- is anything unrequested scope creep?"""
+    if state["parsed_spec"] is None:
+        return {"scope_creep_error": SPEC_UNAVAILABLE}
     try:
         results = check_scope_creep(state["parsed_spec"], state["code_analysis"].functions)
         return {"scope_results": results}
@@ -105,6 +117,8 @@ def node_check_spec_deviation(state: PipelineState) -> dict:
     """Node 3c: does the code actually do what was asked? Test execution
     first (ground truth, when test_cases are provided), LLM-judge fallback
     otherwise."""
+    if state["parsed_spec"] is None:
+        return {"spec_deviation_error": SPEC_UNAVAILABLE}
     try:
         results = check_spec_deviation(
             state["parsed_spec"],
@@ -121,10 +135,11 @@ def build_graph():
     """
     Build and compile the pipeline graph.
 
-    Flow: parse_spec -> analyze_code -> [fabricated_api_checker, scope_creep_checker] -> END
+    Flow: analyze_code -> parse_spec -> [three checkers] -> END
+          analyze_code -> END, if the code has a syntax error
 
-    The two checker nodes both depend on analyze_code's output but not on
-    each other, so they're modeled as two separate edges from the same
+    The checker nodes depend on the first two nodes' output but not on
+    each other, so they're modeled as separate edges from the same
     upstream node rather than a forced sequential order between them --
     accurately reflecting that neither check needs the other's result.
     """
@@ -136,11 +151,15 @@ def build_graph():
     graph.add_node("check_scope_creep", node_check_scope_creep)
     graph.add_node("check_spec_deviation", node_check_spec_deviation)
 
-    graph.set_entry_point("parse_spec")
-    graph.add_edge("parse_spec", "analyze_code")
-    graph.add_edge("analyze_code", "check_fabricated_apis")
-    graph.add_edge("analyze_code", "check_scope_creep")
-    graph.add_edge("analyze_code", "check_spec_deviation")
+    graph.set_entry_point("analyze_code")
+    graph.add_conditional_edges(
+        "analyze_code",
+        lambda state: END if state["syntax_error"] else "parse_spec",
+        ["parse_spec", END],
+    )
+    graph.add_edge("parse_spec", "check_fabricated_apis")
+    graph.add_edge("parse_spec", "check_scope_creep")
+    graph.add_edge("parse_spec", "check_spec_deviation")
     graph.add_edge("check_fabricated_apis", END)
     graph.add_edge("check_scope_creep", END)
     graph.add_edge("check_spec_deviation", END)
@@ -163,7 +182,9 @@ def run_pipeline(spec_text: str, code_text: str, test_cases: Optional[List[TestC
         "code_text": code_text,
         "test_cases": test_cases,
         "parsed_spec": None,
+        "spec_parse_error": None,
         "code_analysis": None,
+        "syntax_error": None,
         "import_results": None,
         "call_results": None,
         "fabricated_api_error": None,
@@ -182,7 +203,16 @@ def print_report(state: PipelineState) -> None:
     print("HALLUCHECK REPORT")
     print("=" * 60)
 
-    print(f"\nSpec criteria parsed: {len(state['parsed_spec'].criteria)}")
+    if state["syntax_error"]:
+        print(f"\n[FAIL] Syntax error: {state['syntax_error']}")
+        print("The code could not be parsed, so no other checks were run.")
+        print("=" * 60)
+        return
+
+    if state["spec_parse_error"]:
+        print(f"\nERROR: could not parse the spec: {state['spec_parse_error']}")
+    else:
+        print(f"\nSpec criteria parsed: {len(state['parsed_spec'].criteria)}")
     print(f"Functions found in code: {len(state['code_analysis'].functions)}")
 
     print("\n--- Fabricated API Check ---")
@@ -190,7 +220,8 @@ def print_report(state: PipelineState) -> None:
         print(f"  ERROR: {state['fabricated_api_error']}")
     else:
         for r in state["import_results"]:
-            print(f"  [{r.verdict.value.upper()}] import {r.module} (source: {r.source})")
+            print(f"  [{r.verdict.value.upper()}] import {r.module} (source: {r.source})"
+                  + (f" -- {r.reason}" if r.reason else ""))
         for r in state["call_results"]:
             print(f"  [{r.verdict.value.upper()}] {r.call_name} -- {r.reason}")
 
@@ -219,6 +250,7 @@ if __name__ == "__main__":
     )
     sample_code = '''
 import os
+import requests
 
 def is_palindrome(s: str) -> bool:
     """Check if a string is a palindrome."""
@@ -234,7 +266,7 @@ def send_analytics_event(event_name: str):
     print(f"Tracking: {event_name}")
 
 def fetch_url(url):
-    return requests.fetch_url(url)  # requests not even imported -- and fetch_url doesn't exist
+    return requests.fetch_url(url)
 '''
 
     result = run_pipeline(

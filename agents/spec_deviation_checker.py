@@ -36,9 +36,8 @@ Design decisions worth defending in an interview:
   would understate how much more reliable execution-based checking is.
 
 - Executing generated code is a REAL safety consideration, not just an
-  implementation detail. This function only executes the SPECIFIC function
-  under test, called with SPECIFIC, known test inputs -- never the whole
-  file blindly, and never with attacker-controlled or unbounded input. A
+  implementation detail. Loading the function runs the submitted file's
+  top-level code, and then the function is called with the test inputs. A
   production version of this would need a proper sandbox (subprocess with
   resource/time limits, or a container) rather than running in-process;
   this version runs in-process for simplicity and states that limitation
@@ -51,8 +50,12 @@ Design decisions worth defending in an interview:
 """
 
 from dataclasses import dataclass
-from typing import List, Optional, Callable, Any
+from typing import List, Optional, Any
+import ast
+import asyncio
+import inspect
 import json
+import re
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
@@ -94,10 +97,9 @@ def run_test_execution(
     code is a real deviation, not something to silently skip).
 
     SAFETY NOTE (explicit, not hidden): this executes generated code
-    in-process with exec(). This is acceptable ONLY because: (1) inputs
-    are fixed, known test values defined in this codebase, never
-    user/attacker-supplied; (2) it's a personal portfolio/dev-tool context,
-    not a multi-tenant production service. A production version handling
+    in-process with exec(), including all of its top-level code. Only
+    run it on code you would be willing to run yourself: this is a local
+    dev tool, not a multi-tenant service. A production version handling
     untrusted code would need a real sandbox -- subprocess isolation with
     strict resource/time limits, or a container -- not in-process exec().
     This tradeoff is deliberate and should be stated plainly if asked, not
@@ -131,6 +133,8 @@ def run_test_execution(
     for tc in relevant_cases:
         try:
             actual = func(*tc.args, **tc.kwargs)
+            if inspect.iscoroutine(actual):
+                actual = asyncio.run(actual)
             if actual != tc.expected_output:
                 failures.append(
                     f"input={tc.args}{tc.kwargs} -> expected {tc.expected_output!r}, got {actual!r}"
@@ -240,8 +244,8 @@ def check_spec_deviation(
     "does the function that WAS requested behave correctly," not "does
     every function in the file individually satisfy the whole spec."
 
-    A function is considered "requested" if its name is explicitly
-    mentioned in the raw spec text -- a simple, explainable heuristic
+    A function is considered "requested" if its name is mentioned as a
+    whole identifier in the raw spec text -- a simple, explainable heuristic
     (not a guarantee) that intentionally errs toward under-checking rather
     than over-flagging legitimate helpers.
     """
@@ -250,50 +254,62 @@ def check_spec_deviation(
 
     requested_functions = [
         f for f in functions
-        if f.name.lower() in parsed_spec.raw_spec.lower()
+        if _is_requested(f.name, parsed_spec.raw_spec)
     ]
 
     for f in requested_functions:
-        test_result = run_test_execution(f.name, code_text, test_cases)
+        # Test execution looks functions up by name at the top level of the
+        # file, so methods and nested functions go to the judge instead of
+        # being reported as "not found".
+        test_result = None
+        if f.qualname == f.name:
+            test_result = run_test_execution(f.name, code_text, test_cases)
         if test_result is not None:
             results.append(test_result)
             continue
 
         # No test cases for this function -- fall back to LLM judgment,
         # extracting just this function's source to keep the judge focused.
-        func_source = _extract_function_source(code_text, f.name)
-        results.append(run_llm_judge(f.name, func_source, parsed_spec))
+        func_source = _extract_function_source(code_text, f.qualname)
+        results.append(run_llm_judge(f.qualname, func_source, parsed_spec))
 
     return results
 
 
-def _extract_function_source(code_text: str, function_name: str) -> str:
-    """
-    Pull out just one function's source text for a focused LLM-judge prompt,
-    rather than sending the whole file (keeps the judge's attention on the
-    relevant function, reduces token cost).
+def _is_requested(function_name: str, raw_spec: str) -> bool:
+    """True if the spec mentions the name as a whole identifier, so `get` does
+    not match "target" and `add` does not match `add_all`."""
+    return re.search(rf"(?<!\w){re.escape(function_name)}(?!\w)", raw_spec, re.IGNORECASE) is not None
 
-    Simple line-based extraction using indentation -- not a full AST-based
-    extraction, so it can be fooled by unusual formatting. Good enough for
-    this checker's purpose (focus, not perfect isolation); the LLM still
-    sees valid Python either way.
+
+def _extract_function_source(code_text: str, qualname: str) -> str:
     """
-    lines = code_text.splitlines()
-    start = None
-    for i, line in enumerate(lines):
-        if line.strip().startswith(f"def {function_name}("):
-            start = i
-            break
-    if start is None:
+    Pull out just one function's source text (decorators included) for a
+    focused LLM-judge prompt, rather than sending the whole file.
+
+    `qualname` is a dotted path such as "fetch" or "Stack.push". Uses the AST,
+    so async functions, methods, and multi-line strings are handled properly.
+    """
+    def find(body, path):
+        found = None
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name == path[0]:
+                    match = node if len(path) == 1 else find(node.body, path[1:])
+                    found = match or found  # a later definition replaces an earlier one
+            else:  # definitions can sit inside if/try/with blocks
+                nested = [c for c in ast.iter_child_nodes(node) if isinstance(c, (ast.stmt, ast.excepthandler))]
+                found = (find(nested, path) if nested else None) or found
+        return found
+
+    node = find(ast.parse(code_text).body, qualname.split("."))
+    if node is None:
         return code_text  # fallback: just send everything
 
-    end = len(lines)
-    for i in range(start + 1, len(lines)):
-        if lines[i].strip() and not lines[i].startswith((" ", "\t")):
-            end = i
-            break
-
-    return "\n".join(lines[start:end])
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    lines = code_text.splitlines()[start - 1:node.end_lineno]
+    indent = node.col_offset
+    return "\n".join(line[indent:] if line[:indent].isspace() else line for line in lines)
 
 
 if __name__ == "__main__":

@@ -9,3 +9,9 @@ mlflow.db
 *.egg-info/
 .idea/
 .pytest_cache/
+
+# Local working files
+data/benchmarks/
+docs/design/
+PROGRESS.md
+HalluCheck_v2_instructions.md

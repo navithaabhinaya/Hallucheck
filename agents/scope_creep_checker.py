@@ -130,7 +130,7 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
 
     criteria_text = "\n".join(f"- [{c.kind}] {c.description}" for c in parsed_spec.criteria)
     functions_text = "\n".join(
-        f"- {f.name}({', '.join(f.args)})" + (f" -- docstring: {f.docstring}" if f.docstring else "")
+        f"- {f.qualname}({', '.join(f.args)})" + (f" -- docstring: {f.docstring}" if f.docstring else "")
         for f in functions
     )
 
@@ -156,9 +156,14 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
             f"Raw output: {response_text[:200]}"
         ) from e
 
+    # Methods are listed as "Class.method"; accept a bare "method" back when
+    # only one listed function has that name.
+    bare_names = [f.name for f in functions]
+    qualnames = {f.name: f.qualname for f in functions if bare_names.count(f.name) == 1}
+
     result_objects = [
         ScopeCheckResult(
-            function_name=_normalize_function_name(r["function_name"]),
+            function_name=qualnames.get(name := _normalize_function_name(r["function_name"]), name),
             verdict=r["verdict"],
             justification=r["justification"],
         )
@@ -177,10 +182,10 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
     # producing spurious duplicate UNCERTAIN entries alongside the real ones.
     returned_names = {r.function_name for r in result_objects}
     for f in functions:
-        if f.name not in returned_names:
+        if f.qualname not in returned_names:
             result_objects.append(
                 ScopeCheckResult(
-                    function_name=f.name,
+                    function_name=f.qualname,
                     verdict="uncertain",
                     justification="Checker's LLM response omitted this function -- "
                                    "no verdict was returned, treated as uncertain "

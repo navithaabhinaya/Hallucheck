@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=8.0.0
+# Libraries the fabricated-API golden set checks calls against
+numpy>=2.0.0
+pandas>=2.2.0
+PyYAML>=6.0.0

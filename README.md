@@ -7,7 +7,7 @@ they invent APIs that don't exist, quietly add unrequested functionality, and
 sometimes produce code that runs fine while deviating from what was actually
 asked for. Most teams have no systematic way to catch this before it merges.
 
-CodeCheck is a multi-agent verification pipeline that checks AI-generated
+HalluCheck is a multi-agent verification pipeline that checks AI-generated
 Python code against its original spec and flags:
 
 - 🚫 **Scope creep** — unrequested functions/logic added beyond the spec
@@ -60,14 +60,34 @@ python -m eval.scorer                    # fabricated-API golden set scoring
 python -m eval.scorer_scope_creep        # scope-creep golden set scoring
 python -m eval.scorer_spec_deviation     # spec-deviation golden set scoring
 python eval/regression_gate.py           # fast (deterministic-only) CI gate
-python eval/regression_gate.py --full    # full gate, including LLM-based checks
+python eval/regression_gate.py --full    # adds the LLM-based checks, on the core golden cases
+python eval/regression_gate.py --full --all-cases   # every golden case (about 80 Gemini calls)
+python -m eval.verify_labels             # check golden labels against the real libraries
 ```
+
+Add `--mlflow` to the gate or to any scorer to log its results to MLflow.
+
+Unit tests use no network and no API key:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+### CLI exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | No problems found. Unverified results may remain; their number is printed |
+| 1 | A problem was found: fabricated API, scope creep, spec deviation or syntax error |
+| 2 | A checker or an input file failed, and no problem was found |
 
 ## How it works
 
-1. **Spec Parser** -- breaks the requirement into checkable criteria
-2. **Code Analyzer** -- parses generated code via AST, extracts functions,
-   imports, and calls (fully deterministic, no LLM)
+1. **Code Analyzer** -- parses generated code via AST, extracts functions,
+   imports, and calls (fully deterministic, no LLM). A syntax error is
+   reported here and ends the run
+2. **Spec Parser** -- breaks the requirement into checkable criteria
 3. **Fabricated API Checker** -- deterministic check: do imports/calls
    actually exist? Checks both the package level (PyPI/stdlib) and the
    attribute level (does `requests.fetch_url` actually exist on `requests`?)
@@ -82,7 +102,7 @@ python eval/regression_gate.py --full    # full gate, including LLM-based checks
 6. **Orchestrator** -- wires all of the above into one LangGraph pipeline,
    producing a single combined report
 7. **MLOps loop** -- golden datasets + scorers for all three checks, logged
-   to MLflow, with a CI regression gate that blocks a merge if detection
+   to MLflow on request, with a CI regression gate that blocks a merge if detection
    accuracy drops below threshold
 
 ## Stack
@@ -96,7 +116,7 @@ suggestions depending on model and language -- some of those fake package
 names have been registered by attackers (a supply-chain attack technique
 called "slopsquatting"). Most teams have no systematic way to catch this,
 or the subtler failures (scope creep, spec deviation), before code merges.
-CodeCheck is the verification layer for exactly that gap.
+HalluCheck is the verification layer for exactly that gap.
 
 ## Documentation
 
