@@ -5,13 +5,12 @@ import json
 from agents.code_analyzer import analyze_code
 from agents.spec_deviation_checker import TestCase as Case
 from agents.spec_deviation_checker import _extract_function_source, check_spec_deviation
-from agents.spec_parser import ParsedSpec
 
 PASS = json.dumps({"function_name": "x", "verdict": "pass", "reason": "ok"})
 
 
 def deviation(spec, code, cases=None):
-    results = check_spec_deviation(ParsedSpec(raw_spec=spec), analyze_code(code).functions, code, cases)
+    results = check_spec_deviation(spec, analyze_code(code).functions, code, cases)
     return {r.function_name: r for r in results}
 
 
@@ -81,3 +80,12 @@ def test_method_goes_to_the_judge_not_to_a_false_failure(llm):
     case = Case(function_name="push", args=(1,), kwargs={}, expected_output=None)
     result = deviation("Write a class Stack with `push(x)`.", code, [case])["Stack.push"]
     assert (result.verdict, result.method) == ("pass", "llm_judge")
+
+
+def test_judge_sees_the_helpers_a_function_uses_and_nothing_else(llm):
+    llm.replies["spec_deviation_checker"] = PASS
+    deviation("Write `area(r)`.", "import math\nPI = math.pi\ndef square(x): return x * x\n"
+                                  "def area(r): return PI * square(r)\ndef unrelated(): return 'zzz'")
+    prompt = llm.prompts[-1]
+    assert "import math" in prompt and "PI = math.pi" in prompt and "def square" in prompt
+    assert "zzz" not in prompt

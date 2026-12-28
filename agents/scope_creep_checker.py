@@ -40,13 +40,12 @@ Design decisions worth being able to defend in an interview:
 
 from dataclasses import dataclass
 from typing import List
-import json
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import GEMINI_API_KEY, MODEL_NAME, PROMPT_VERSION
-from agents.spec_parser import ParsedSpec, _extract_text
+from config import PROMPT_VERSION
+from services.llm import LLMBadOutput, ask_json
+from agents.spec_parser import ParsedSpec
 from agents.code_analyzer import FunctionInfo
 
 
@@ -56,6 +55,7 @@ class ScopeCheckResult:
     verdict: str          # "in_scope" | "scope_creep" | "uncertain"
     justification: str
     prompt_version: str = PROMPT_VERSION
+    line: int = 0
 
 
 def _normalize_function_name(name: str) -> str:
@@ -122,52 +122,37 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
     if not functions:
         return []
 
-    llm = ChatGoogleGenerativeAI(
-        model=MODEL_NAME,
-        google_api_key=GEMINI_API_KEY,
-        temperature=0,  # deterministic judgment, not creative variation
-    )
-
     criteria_text = "\n".join(f"- [{c.kind}] {c.description}" for c in parsed_spec.criteria)
     functions_text = "\n".join(
         f"- {f.qualname}({', '.join(f.args)})" + (f" -- docstring: {f.docstring}" if f.docstring else "")
         for f in functions
     )
 
-    chain = SCOPE_CHECK_PROMPT | llm
-    response = chain.invoke({
+    parsed = ask_json(SCOPE_CHECK_PROMPT, {
         "raw_spec": parsed_spec.raw_spec,
         "criteria_list": criteria_text,
         "function_list": functions_text,
-    })
-
-    try:
-        response_text = _extract_text(response.content)
-        cleaned = response_text.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("```")[1]
-            if cleaned.startswith("json"):
-                cleaned = cleaned[4:]
-            cleaned = cleaned.strip()
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError as e:
-        raise ValueError(
-            f"Scope checker returned non-JSON output, likely needs prompt tuning. "
-            f"Raw output: {response_text[:200]}"
-        ) from e
+    }, task="scope_creep_checker")
 
     # Methods are listed as "Class.method"; accept a bare "method" back when
     # only one listed function has that name.
     bare_names = [f.name for f in functions]
     qualnames = {f.name: f.qualname for f in functions if bare_names.count(f.name) == 1}
 
+    known = {f.qualname for f in functions}
+    try:
+        answers = [(_normalize_function_name(r["function_name"]), r) for r in parsed["results"]]
+    except (KeyError, TypeError, AttributeError) as e:
+        raise LLMBadOutput(f"The scope checker's answer has the wrong shape: {e!r}") from e
+
     result_objects = [
         ScopeCheckResult(
-            function_name=qualnames.get(name := _normalize_function_name(r["function_name"]), name),
-            verdict=r["verdict"],
-            justification=r["justification"],
+            function_name=qualnames.get(name, name),
+            verdict=r.get("verdict") if r.get("verdict") in ("in_scope", "scope_creep") else "uncertain",
+            justification=str(r.get("justification", "")),
         )
-        for r in parsed["results"]
+        for name, r in answers
+        if qualnames.get(name, name) in known  # ignore functions that are not in the code
     ]
 
     # Safeguard: even with an explicit completeness instruction, an LLM can
@@ -193,6 +178,9 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
                 )
             )
 
+    lines = {f.qualname: f.line_number for f in functions}
+    for result in result_objects:
+        result.line = lines[result.function_name]
     return result_objects
 
 

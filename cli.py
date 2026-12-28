@@ -107,7 +107,7 @@ def state_to_json(state: dict) -> dict:
 def _verdicts(state: dict) -> list:
     results = [r for key in ("import_results", "call_results", "scope_results", "deviation_results")
                for r in (state.get(key) or [])]
-    return [getattr(r.verdict, "value", r.verdict) for r in results]
+    return [getattr(r.verdict, "value", r.verdict) for r in results if not getattr(r, "out_of_scope", False)]
 
 
 def has_problems(state: dict) -> bool:

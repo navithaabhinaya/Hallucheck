@@ -34,7 +34,9 @@ Design decisions worth knowing cold for an interview:
 
 - Only the standard library and installed packages are introspected. Anything
   else importable from here (such as HalluCheck's own config.py) is not what
-  the submitted code would import.
+  the submitted code would import. Importing a library runs its code, so this
+  happens in a separate process with a timeout (introspect_worker.py), and
+  nothing is ever installed in order to check it.
 
 - KNOWN LIMITATIONS (by design, not oversight): this is AST-based and does
   not track variable types across statements. `resp = requests.get(...);
@@ -44,19 +46,24 @@ Design decisions worth knowing cold for an interview:
   that exists only elsewhere (such as `os.startfile` on Windows) looks missing.
 """
 
-import importlib
 import importlib.metadata
+import json
+import os
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
-from types import ModuleType
-from typing import List
+from pathlib import Path
+from typing import Dict, Iterable, List
 import requests
 
-from config import PYPI_LOOKUP_TIMEOUT_SECONDS
+from config import INTROSPECTION_TIMEOUT_SECONDS, LOOKUP_CACHE_DAYS, PYPI_LOOKUP_TIMEOUT_SECONDS
 from agents.code_analyzer import ImportInfo, CallInfo
 from agents.import_names import IMPORT_TO_PYPI
+from services import store
+from services.runtime import current_run
 
 
 class Verdict(Enum):
@@ -71,6 +78,7 @@ class ImportCheckResult:
     verdict: Verdict
     source: str  # "stdlib", "installed", "pypi", "not_found", "relative", "unverified"
     reason: str = ""
+    line: int = 0
 
 
 @dataclass
@@ -78,6 +86,10 @@ class CallCheckResult:
     call_name: str
     verdict: Verdict
     reason: str
+    line: int = 0
+    # True for variables, local functions and built-ins: not a claim about a
+    # library, so there is nothing for this check to verify.
+    out_of_scope: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +102,11 @@ def check_stdlib(module_name: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _installed_packages() -> frozenset:
-    return frozenset(importlib.metadata.packages_distributions())
+    # Not HalluCheck's own modules: `import config` in submitted code is not ours.
+    return frozenset(
+        name for name, distributions in importlib.metadata.packages_distributions().items()
+        if set(distributions) != {"hallucheck"}
+    )
 
 
 def is_installed(module_name: str) -> bool:
@@ -107,6 +123,10 @@ def check_pypi(module_name: str):
     top_level = module_name.split(".")[0]
     # The map can go stale, so a mapped name that is gone is not the last word.
     names = dict.fromkeys([IMPORT_TO_PYPI.get(top_level, top_level), top_level])
+    run = current_run()
+    use_cache = run is None or run.use_cache
+    if use_cache and (cached := store.cache_get("pypi", top_level, LOOKUP_CACHE_DAYS)) is not None:
+        return cached
     for distribution in names:
         try:
             response = requests.get(
@@ -116,19 +136,24 @@ def check_pypi(module_name: str):
         except requests.RequestException:
             return None
         if response.status_code == 200:
+            if use_cache:
+                store.cache_put("pypi", top_level, True)
             return True
         if response.status_code != 404:
             # 403 (rate-limited/blocked), 5xx, etc. -- NOT proof it's fake
             return None
+    if use_cache:
+        store.cache_put("pypi", top_level, False)
     return False
 
 
-def check_import(module_name: str) -> ImportCheckResult:
+def check_import(module_name: str, resolved: dict) -> ImportCheckResult:
+    """`resolved` holds resolve_paths() answers, needed for submodules."""
     stdlib = check_stdlib(module_name)
     if stdlib or is_installed(module_name):
         source = "stdlib" if stdlib else "installed"
         if "." in module_name:
-            found, reason = resolve_path(module_name)
+            found, reason = resolved[module_name]
             if found is False:
                 return ImportCheckResult(module_name, Verdict.FABRICATED, "not_found", reason)
             if found is None:
@@ -155,48 +180,51 @@ def check_import(module_name: str) -> ImportCheckResult:
 # Attribute-level checking (does the method/attribute actually exist?)
 # ---------------------------------------------------------------------------
 
-def resolve_path(path: str):
+def resolve_paths(paths: Iterable[str]) -> Dict[str, tuple]:
     """
-    Walk a dotted path (e.g. 'os.path.join') from its top-level module, using
-    getattr() at each step and importing submodules where needed.
+    Look dotted paths (e.g. 'os.path.join') up in the real libraries.
 
-    Returns (True, reason) if it exists, (False, reason) if a step is
-    definitely missing, (None, reason) if we could not find out.
+    Maps each path to (True, reason) if it exists, (False, reason) if a step
+    is definitely missing, or (None, reason) if we could not find out.
     """
-    top_level, *segments = path.split(".")
-    if not (check_stdlib(top_level) or is_installed(top_level)):
-        return None, f"Module '{top_level}' not installed locally -- cannot introspect"
+    answers, wanted = {}, []
+    for path in dict.fromkeys(paths):
+        top_level = path.split(".")[0]
+        if check_stdlib(top_level) or is_installed(top_level):
+            wanted.append(path)
+        else:
+            answers[path] = (None, f"Module '{top_level}' not installed locally -- cannot introspect")
+    if not wanted:
+        return answers
 
-    resolved = top_level
-    try:
-        current = importlib.import_module(top_level)
-        for segment in segments:
-            if hasattr(current, segment):
-                current = getattr(current, segment)
-            elif isinstance(current, ModuleType):
-                try:
-                    current = importlib.import_module(f"{resolved}.{segment}")
-                except ModuleNotFoundError as e:
-                    if e.name != f"{resolved}.{segment}":
-                        raise  # the submodule exists but needs something else
-                    return False, f"'{segment}' not found on '{resolved}' -- likely hallucinated"
-            else:
-                return False, f"'{segment}' not found on '{resolved}' -- likely hallucinated"
-            resolved += f".{segment}"
-    except Exception as e:  # importing or touching a real library can fail in any way
-        return None, f"Could not introspect '{path}': {e!r}"
-
-    return True, f"'{path}' resolved successfully"
+    worker = [sys.executable, "-I", str(Path(__file__).with_name("introspect_worker.py"))]
+    with tempfile.TemporaryDirectory() as empty_dir:
+        # No secrets in the environment, and nothing that can open a browser.
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": empty_dir, "BROWSER": "true"}
+        try:
+            output = subprocess.run(worker, input=json.dumps(wanted), capture_output=True, text=True,
+                                    timeout=INTROSPECTION_TIMEOUT_SECONDS, cwd=empty_dir, env=env).stdout
+        except subprocess.TimeoutExpired as e:
+            output = (e.stdout or b"").decode()
+    for line in output.splitlines():
+        try:
+            path, found, reason = json.loads(line)
+        except ValueError:
+            continue  # cut off by the timeout
+        answers[path] = (found, reason)
+    for path in wanted:
+        answers.setdefault(path, (None, f"Could not introspect '{path}': the library hung or crashed on import"))
+    return answers
 
 
-def check_call(call: CallInfo, fabricated: set) -> CallCheckResult:
+def check_call(call: CallInfo, fabricated: set, resolved: dict) -> CallCheckResult:
     """`fabricated` holds the dotted import paths already reported as fabricated."""
     if not call.targets:
         reason = (
             f"'{call.name.split('.')[0]}' is not an imported module here (a variable, parameter, "
             f"local or built-in name) -- out of scope for this check"
         )
-        return CallCheckResult(call.name, Verdict.UNVERIFIED, reason)
+        return CallCheckResult(call.name, Verdict.UNVERIFIED, reason, call.line_number, out_of_scope=True)
 
     outcomes = []
     for target in call.targets:
@@ -208,14 +236,14 @@ def check_call(call: CallInfo, fabricated: set) -> CallCheckResult:
             root = min(prefixes & fabricated, key=len)
             outcomes.append((None, f"Skipped -- import '{root}' is already reported as fabricated"))
         else:
-            outcomes.append(resolve_path(target))
+            outcomes.append(resolved[target])
 
     # With fallback imports, one real target is enough; only call it
     # fabricated if every target is definitely missing.
     for wanted, verdict in ((True, Verdict.REAL), (None, Verdict.UNVERIFIED), (False, Verdict.FABRICATED)):
         for result, reason in outcomes:
             if result is wanted:
-                return CallCheckResult(call.name, verdict, reason)
+                return CallCheckResult(call.name, verdict, reason, call.line_number)
 
 
 # ---------------------------------------------------------------------------
@@ -223,18 +251,24 @@ def check_call(call: CallInfo, fabricated: set) -> CallCheckResult:
 # ---------------------------------------------------------------------------
 
 def check_fabricated_apis(imports: List[ImportInfo], calls: List[CallInfo]):
+    # Everything is looked up in one go, so libraries are imported only once.
+    paths = [imp.module for imp in imports if not imp.level and "." in imp.module]
+    paths += [f"{imp.module}.{n}" for imp in imports if not imp.level for n in imp.names if n != "*"]
+    paths += [t for call in calls for t in call.targets if not t.startswith(".")]
+    resolved = resolve_paths(paths)
     import_results = {}
 
     for imp in imports:
         if imp.level:
             module = "." * imp.level + imp.module
             import_results[module] = ImportCheckResult(
-                module, Verdict.UNVERIFIED, "relative", "Relative import -- the module is not available here"
+                module, Verdict.UNVERIFIED, "relative", "Relative import -- the module is not available here", imp.line_number
             )
             continue
 
         if imp.module not in import_results:
-            import_results[imp.module] = check_import(imp.module)
+            import_results[imp.module] = check_import(imp.module, resolved)
+            import_results[imp.module].line = imp.line_number
         if import_results[imp.module].verdict == Verdict.FABRICATED:
             continue
 
@@ -242,13 +276,13 @@ def check_fabricated_apis(imports: List[ImportInfo], calls: List[CallInfo]):
             path = f"{imp.module}.{name}"
             if name == "*" or path in import_results:
                 continue
-            found, reason = resolve_path(path)
+            found, reason = resolved[path]
             verdict, source = {
                 True: (Verdict.REAL, import_results[imp.module].source),
                 False: (Verdict.FABRICATED, "not_found"),
                 None: (Verdict.UNVERIFIED, "unverified"),
             }[found]
-            import_results[path] = ImportCheckResult(path, verdict, source, "" if found else reason)
+            import_results[path] = ImportCheckResult(path, verdict, source, "" if found else reason, imp.line_number)
 
     fabricated = {r.module for r in import_results.values() if r.verdict == Verdict.FABRICATED}
 
@@ -257,7 +291,7 @@ def check_fabricated_apis(imports: List[ImportInfo], calls: List[CallInfo]):
     severity = {Verdict.REAL: 0, Verdict.UNVERIFIED: 1, Verdict.FABRICATED: 2}
     call_results = {}
     for call in calls:
-        result = check_call(call, fabricated)
+        result = check_call(call, fabricated, resolved)
         previous = call_results.get(call.name)
         if previous is None or severity[result.verdict] > severity[previous.verdict]:
             call_results[call.name] = result

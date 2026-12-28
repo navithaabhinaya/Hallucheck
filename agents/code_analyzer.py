@@ -15,8 +15,13 @@ sees without running the code, so the call is left unresolved, never guessed.
 """
 
 import ast
+import warnings
 from dataclasses import dataclass, field
 from typing import List
+
+
+# Odd escapes such as "\\d" in submitted code are not our warnings to print.
+warnings.filterwarnings("ignore", category=SyntaxWarning, module="<unknown>")
 
 
 @dataclass

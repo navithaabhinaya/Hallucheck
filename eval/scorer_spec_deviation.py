@@ -19,7 +19,7 @@ scorers:
    just requested ones), this scorer will catch it as a scoping violation,
    not just silently ignore the extra unexpected entry.
 
-Costs 2 Gemini calls per case without test cases, and none for the others:
+Costs 1 LLM call per case without test cases, and none for the others:
     python -m eval.scorer_spec_deviation [--mlflow]
 """
 
@@ -28,7 +28,6 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import MODEL_NAME
-from agents.spec_parser import ParsedSpec, parse_spec
 from agents.code_analyzer import analyze_code
 from agents.spec_deviation_checker import check_spec_deviation
 from eval.golden_set_spec_deviation import GOLDEN_SET
@@ -52,12 +51,8 @@ def run_scorer(core_only: bool = False) -> dict:
             add("syntax", "syntax_error", "parsed" if analysis.syntax_valid else "syntax_error")
             continue
 
-        # Only the LLM judge reads the parsed criteria, so don't spend a call
-        # on parsing when test cases decide the result.
-        spec = case["spec"]
-        parsed_spec = ParsedSpec(raw_spec=spec) if case["test_cases"] else parse_spec(spec)
         results = {r.function_name: r for r in check_spec_deviation(
-            parsed_spec, analysis.functions, case["code"], case["test_cases"]
+            case["spec"], analysis.functions, case["code"], case["test_cases"]
         )}
 
         # Scoping boundary check: only the expected functions may be judged.

@@ -94,9 +94,12 @@ def test_failure_wins_over_checker_error(clean, run_cli):
 
 def test_unverified_alone_exits_0_and_is_counted(clean, run_cli):
     clean.replies["scope_creep_checker"] = scope("uncertain")
-    code, out = run_cli("def add(a, b):\n    return a.plus(b)\n")
+    code, out = run_cli("from . import helper\ndef add(a, b):\n    return a.plus(b)\n")
     assert code == 0
+    # The relative import and the uncertain scope verdict.
+    # `a.plus` is a method on a variable: listed as not checked, not counted.
     assert "Unverified results: 2" in out
+    assert "not checked: a.plus" in out
 
 
 def test_json_output_carries_the_same_facts(clean, run_cli):

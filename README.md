@@ -61,7 +61,7 @@ python -m eval.scorer_scope_creep        # scope-creep golden set scoring
 python -m eval.scorer_spec_deviation     # spec-deviation golden set scoring
 python eval/regression_gate.py           # fast (deterministic-only) CI gate
 python eval/regression_gate.py --full    # adds the LLM-based checks, on the core golden cases
-python eval/regression_gate.py --full --all-cases   # every golden case (about 80 Gemini calls)
+python eval/regression_gate.py --full --all-cases   # every golden case (about 70 LLM calls)
 python -m eval.verify_labels             # check golden labels against the real libraries
 ```
 

@@ -133,7 +133,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HalluCheck regression gate")
     parser.add_argument("--full", action="store_true", help="also run the LLM-based checks (uses Gemini quota)")
     parser.add_argument("--all-cases", action="store_true",
-                        help="with --full: every golden case, not just the core ones (about 80 Gemini calls)")
+                        help="with --full: every golden case, not just the core ones (about 70 LLM calls)")
     parser.add_argument("--mlflow", action="store_true", help="log the results to MLflow")
     args = parser.parse_args()
 

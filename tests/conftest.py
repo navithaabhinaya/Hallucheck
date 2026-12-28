@@ -2,10 +2,9 @@
 
 import pytest
 import requests
-from langchain_core.messages import AIMessage
-from langchain_core.runnables import RunnableLambda
 
-LLM_MODULES = ("spec_parser", "scope_creep_checker", "spec_deviation_checker")
+import config
+from sandbox import client, runner
 
 
 class FakeResponse:
@@ -45,27 +44,50 @@ def pypi(monkeypatch):
 @pytest.fixture(autouse=True)
 def llm(monkeypatch):
     """
-    Fake Gemini. Tests set llm.replies[module] to a string or an exception.
-    A call with no reply configured fails the test's checker loudly.
+    Fake LLM. Tests set llm.replies[task] to a string, an exception, or a
+    function of the prompt. A task with no reply behaves like a lost connection.
     """
-    class Gemini:
+    class FakeLLM:
         def __init__(self):
-            self.replies = {}
-            self.calls = []
-            self.prompts = []
+            self.replies, self.calls, self.prompts = {}, [], []
 
-    gemini = Gemini()
+        def send(self, messages, task):
+            prompt = "\n".join(m.content for m in messages)
+            self.calls.append(task)
+            self.prompts.append(prompt)
+            reply = self.replies.get(task, RuntimeError(f"no fake reply for {task}"))
+            if callable(reply):
+                reply = reply(prompt)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
 
-    def make(module):
-        def reply(prompt):
-            gemini.calls.append(module)
-            gemini.prompts.append(prompt.to_string())
-            outcome = gemini.replies.get(module, RuntimeError(f"no fake reply for {module}"))
-            if isinstance(outcome, Exception):
-                raise outcome
-            return AIMessage(content=outcome)
-        return lambda **kwargs: RunnableLambda(reply)
+    fake = FakeLLM()
+    monkeypatch.setattr("services.llm._send", fake.send)
+    monkeypatch.setattr("services.llm.time.sleep", lambda seconds: None)
+    monkeypatch.setattr(config, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(config, "MODEL_NAME", "test-model")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    return fake
 
-    for module in LLM_MODULES:
-        monkeypatch.setattr(f"agents.{module}.ChatGoogleGenerativeAI", make(module))
-    return gemini
+
+@pytest.fixture(autouse=True)
+def data_dir(monkeypatch, tmp_path_factory):
+    path = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(config, "DATA_DIR", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def sandbox(request, monkeypatch):
+    """Run test cases in-process: unit tests only execute our own code. Tests
+    marked `sandbox` use the real container."""
+    if request.node.get_closest_marker("sandbox"):
+        return
+
+    def run_function(code, function, cases):
+        return runner.execute({"code": code, "function": function, "cases": [
+            {"args": repr(tuple(a)), "kwargs": repr(k), "expected": repr(e)} for a, k, e in cases
+        ]})
+
+    monkeypatch.setattr(client, "run_function", run_function)
