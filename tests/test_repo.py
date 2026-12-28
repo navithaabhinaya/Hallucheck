@@ -1,5 +1,6 @@
 """Phase 1 items 10 and 11: MLflow is opt-in, and one product name."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,18 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_mlflow_is_a_declared_dependency():
     assert "mlflow" in (ROOT / "requirements.txt").read_text()
+    assert "\nmlflow==" in (ROOT / "requirements.lock").read_text()
+
+
+def test_docs_match_the_measured_results():
+    done = subprocess.run([sys.executable, "-m", "eval.report", "--check"], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_links_in_the_docs_lead_somewhere():
+    for page in [ROOT / "README.md", ROOT / "CHANGELOG.md", *(ROOT / "docs").glob("*.md")]:
+        for target in re.findall(r"\]\((?!https?:|#)([^)#]+)", page.read_text()):
+            assert (page.parent / target).exists(), f"{page.name} links to {target}"
 
 
 def test_gate_does_not_import_mlflow_by_default():

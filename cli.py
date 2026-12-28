@@ -76,7 +76,7 @@ def code_command(argv: list) -> None:
     parser = argparse.ArgumentParser(
         prog="hallucheck", description="Check AI-generated Python code against its spec.",
         epilog="Other commands: claims, citations, doctor, build-sandbox. Add --help to any of them.")
-    parser.add_argument("--spec", required=True, help="plain-English spec (text file)")
+    parser.add_argument("--spec", help="plain-English spec (text file). Only `--checks fabricated_api` works without one")
     parser.add_argument("--code", required=True, help="AI-generated Python file")
     parser.add_argument("--test-cases", help="JSON file of test cases, run in the sandbox")
     parser.add_argument("--checks", default="fabricated_api,scope_creep,spec_deviation",
@@ -86,7 +86,10 @@ def code_command(argv: list) -> None:
 
     from agents.orchestrator import print_report, run_pipeline
 
-    spec, code = read_text(args.spec, "spec"), read_text(args.code, "code")
+    checks = [c.strip() for c in args.checks.split(",")]
+    if not args.spec and checks != ["fabricated_api"]:
+        parser.error("--spec is required, except with --checks fabricated_api")
+    spec, code = read_text(args.spec, "spec") if args.spec else "", read_text(args.code, "code")
     test_cases = None
     if args.test_cases:
         try:
@@ -94,7 +97,7 @@ def code_command(argv: list) -> None:
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             fail(f"could not read test cases from {args.test_cases}: {e!r}")
     try:
-        state = run_pipeline(spec, code, test_cases, [c.strip() for c in args.checks.split(",")])
+        state = run_pipeline(spec, code, test_cases, checks)
     except ValueError as e:
         fail(str(e))
     finish(state, fmt.from_code(state), args.json, lambda: print_report(state))

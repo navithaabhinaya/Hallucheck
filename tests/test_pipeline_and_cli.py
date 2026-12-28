@@ -114,3 +114,19 @@ def test_bad_test_case_file_is_a_tool_error(clean, run_cli, tmp_path):
     bad = tmp_path / "cases.json"
     bad.write_text("{not json")
     assert run_cli(GOOD, "--test-cases", str(bad))[0] == 2
+
+
+def test_fabricated_api_check_needs_no_spec(tmp_path, monkeypatch, capsys, llm):
+    (tmp_path / "code.py").write_text("import json\njson.make_magic()\n")
+    monkeypatch.setattr(sys, "argv", ["cli.py", "--code", str(tmp_path / "code.py"), "--checks", "fabricated_api"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 1 and llm.calls == []
+
+
+def test_other_checks_ask_for_the_spec(tmp_path, monkeypatch, capsys):
+    (tmp_path / "code.py").write_text("x = 1\n")
+    monkeypatch.setattr(sys, "argv", ["cli.py", "--code", str(tmp_path / "code.py")])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and "--spec is required" in capsys.readouterr().err

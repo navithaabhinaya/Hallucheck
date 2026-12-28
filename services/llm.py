@@ -53,7 +53,8 @@ def _chat_model(max_tokens: int = 900):
     if config.LLM_PROVIDER == "ollama":
         from langchain_ollama import ChatOllama
         return ChatOllama(model=config.MODEL_NAME, base_url=config.OLLAMA_URL, temperature=0, format="json",
-                          reasoning=False, num_ctx=config.OLLAMA_CONTEXT, num_predict=max_tokens, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
+                          reasoning=False, num_ctx=config.OLLAMA_CONTEXT, num_predict=max_tokens,
+                          num_gpu=config.OLLAMA_GPU_LAYERS, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
     from langchain_google_genai import ChatGoogleGenerativeAI
     return ChatGoogleGenerativeAI(model=config.MODEL_NAME, google_api_key=config.GEMINI_API_KEY, temperature=0,
                                   max_retries=0, timeout=config.LLM_TIMEOUT_SECONDS)

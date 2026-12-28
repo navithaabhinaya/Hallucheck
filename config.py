@@ -6,8 +6,11 @@ variable or a `.env` file.
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
+# Look in the current folder, then next to this file. An installed `hallucheck`
+# command lives in site-packages, so the second alone would never find a .env.
+load_dotenv(find_dotenv(usecwd=True))
 load_dotenv()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -24,6 +27,8 @@ DEFAULT_MODELS = {
 }
 MODEL_NAME = os.getenv("LLM_MODEL") or DEFAULT_MODELS.get(LLM_PROVIDER, "")
 OLLAMA_CONTEXT = int(os.getenv("OLLAMA_CONTEXT", "4096"))  # tokens; more needs more GPU memory
+# Unset: Ollama decides. 0 = CPU only, which is faster than an old or throttled GPU.
+OLLAMA_GPU_LAYERS = int(os.environ["OLLAMA_GPU_LAYERS"]) if os.getenv("OLLAMA_GPU_LAYERS") else None
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
 LLM_RETRY_DELAYS = (2, 8)  # seconds to wait before each retry of a temporary failure
 

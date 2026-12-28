@@ -1,0 +1,43 @@
+# Checks the Python files a pull request changes for imports and library calls
+# that do not exist. Copy it to .github/workflows/ in your own project.
+# It needs no API key. The job fails if something fabricated is found.
+name: HalluCheck
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  hallucheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # Calls are checked against the versions your project really uses. Without
+      # this step they stay "unverified", and only missing packages are found.
+      - run: pip install -r requirements.txt
+
+      - run: pip install git+https://github.com/navithaabhinaya/Hallucheck@v1.0.0
+
+      - name: Check changed files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          result=0
+          while IFS= read -r -d '' file; do
+            echo "::group::$file"
+            code=0
+            hallucheck --checks fabricated_api --code "$file" || code=$?
+            echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then
+              echo "::error file=$file::HalluCheck exit code $code (1 = problem found, 2 = tool error)"
+              result=1
+            fi
+          done < <(git diff --name-only --diff-filter=AM -z "$BASE" HEAD -- '*.py')
+          exit $result

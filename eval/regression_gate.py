@@ -21,7 +21,7 @@ Design decisions worth defending in an interview:
   (scope_creep, spec_deviation) have DIFFERENT thresholds. The deterministic
   check should essentially always be at or near 100% -- any drop is a real
   regression, not noise. The LLM-judgment checks have documented run-to-run
-  variance (see TROUBLESHOOTING.md #15), so their thresholds are set lower
+  variance even at temperature 0, so their thresholds are set lower
   and more conservatively, to avoid the gate flapping purely due to LLM
   sampling variance rather than an actual code regression.
 
@@ -34,7 +34,7 @@ Design decisions worth defending in an interview:
   Even then, --full keeps to the "core" golden cases so that it fits the free
   quota; --all-cases runs the whole set when there is quota for it.
 
-- IMPORT ROBUSTNESS (fixed after a real CI failure -- see TROUBLESHOOTING.md):
+- IMPORT ROBUSTNESS (fixed after a real CI failure):
   this file inserts the project root onto sys.path explicitly, rather than
   relying on the caller to invoke it as `python -m eval.regression_gate`.
   When GitHub Actions ran `python eval/regression_gate.py` directly (a file
@@ -114,7 +114,7 @@ def run_gate(include_llm_checks: bool = True, all_cases: bool = False, use_mlflo
 
         if results["scoping_violations"]:
             print(f"\nWARNING: {len(results['scoping_violations'])} scoping "
-                  f"violation(s) detected (see TROUBLESHOOTING.md #17)")
+                  f"violation(s) detected: the check judged a function the spec did not ask for")
             passed = False
     else:
         print("\n(Skipping LLM-based checks -- fast/quota-free mode. "

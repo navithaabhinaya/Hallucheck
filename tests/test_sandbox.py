@@ -1,5 +1,6 @@
 """Phase 2: submitted code is contained. These use the real container."""
 
+import os
 import time
 
 import pytest
@@ -8,7 +9,9 @@ import config
 from sandbox import client
 
 real = pytest.mark.sandbox
-needs_engine = pytest.mark.skipif(not client.status()["ready"], reason=client.status()["detail"])
+# CI sets REQUIRE_SANDBOX, so that a broken image fails there instead of being skipped.
+needs_engine = pytest.mark.skipif(not client.status()["ready"] and not os.getenv("REQUIRE_SANDBOX"),
+                                  reason=client.status()["detail"])
 
 
 def run(code, args=(), expected=None):

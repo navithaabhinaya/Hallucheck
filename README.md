@@ -1,128 +1,142 @@
 # HalluCheck
 
-**Catching AI code hallucinations before they ship.**
+Finds hallucinations in AI-written Python code and documents. It runs on your
+own computer, with a web UI, a command line and a CI mode.
 
-AI coding assistants are powerful but unreliable in specific, dangerous ways:
-they invent APIs that don't exist, quietly add unrequested functionality, and
-sometimes produce code that runs fine while deviating from what was actually
-asked for. Most teams have no systematic way to catch this before it merges.
+![Code check](docs/images/code.png)
 
-HalluCheck is a multi-agent verification pipeline that checks AI-generated
-Python code against its original spec and flags:
+| You give it | It checks |
+|---|---|
+| **Code** and the spec it was written for | Fabricated APIs: do the imports and library calls exist?<br>Scope: is there anything the spec did not ask for?<br>Spec deviation: does the code do what the spec says? |
+| **Text** and, if you have one, its source document | Claims: does the source back each statement?<br>Citations: do the references exist, with these authors, title and year? |
 
-- 🚫 **Scope creep** — unrequested functions/logic added beyond the spec
-- 🔗 **Fabricated APIs** — calls to libraries or methods that don't exist
-- ⚠️ **Spec deviation** — code that runs but doesn't match stated intent
-
-## Status: 
-Core system complete: all three verification checks built and tested,
-wired into one pipeline, with a full MLOps evaluation loop and CI
-regression gate. See `TROUBLESHOOTING.md` for 17 real issues resolved
-during development.
+Every finding shows how it was reached (a lookup, a test run or an AI
+judgment) and the evidence for it. What could not be checked is "unverified",
+never "fine" and never "fake".
 
 ## Setup
 
-```bash
-python3 -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env       # then add your GEMINI_API_KEY
-```
-
-Get a free Gemini API key at https://aistudio.google.com/apikey
-
-**Note on model choice**: `config.py` centralizes the model name. Gemini API
-models are deprecated on an ongoing schedule -- if you hit a 404 mentioning a
-model, check https://ai.google.dev/gemini-api/docs/deprecations and update
-`MODEL_NAME` there; nowhere else in the codebase needs to change.
-
-## Try it end to end
+You need Linux, macOS or WSL, with [Python](https://www.python.org/downloads/)
+3.12 or newer and [Node.js](https://nodejs.org/) 22 or newer.
+[Docker](https://docs.docker.com/get-docker/) or
+[Podman](https://podman.io/docs/installation) is only needed to run test cases.
 
 ```bash
-python cli.py --spec data/sample_docs/sample_spec.txt --code data/sample_docs/sample_code.py --test-cases data/sample_docs/sample_test_cases.json
+git clone https://github.com/navithaabhinaya/Hallucheck.git
+cd Hallucheck
+cp .env.example .env      # then choose a model, see below
+./start.sh
 ```
 
-Or run the orchestrator directly against its built-in example:
+Open http://127.0.0.1:5173. The first start installs packages and builds the
+sandbox image. `start.sh` tells you what is missing and how to fix it.
+
+### Choose a model
+
+Fabricated-API checks, citation checks and test cases need no model and no key.
+The other checks do. Set it in `.env`:
+
+| `LLM_PROVIDER` | You need | Who receives your text |
+|---|---|---|
+| `gemini` (default) | `GEMINI_API_KEY`, [free](https://aistudio.google.com/apikey) | Google |
+| `groq` | `GROQ_API_KEY`, [free](https://console.groq.com/keys) | Groq |
+| `ollama` | [Ollama](https://ollama.com) and `ollama pull qwen3:4b` | Nobody, it runs on your computer |
+
+"Your text" is the spec and code, or the claims and the matching passages of
+the source. Whatever the provider, package names are looked up at PyPI,
+references at Crossref, arXiv and doi.org, and cited web pages are opened.
+Set `LLM_MODEL` to use another model than the provider's default.
+
+## Command line
 
 ```bash
-python -m agents.orchestrator
+pip install .             # gives you the `hallucheck` command
+
+hallucheck --spec spec.txt --code generated.py --test-cases tests.json
+hallucheck --code generated.py --checks fabricated_api    # no spec or key needed
+hallucheck claims --text answer.md --source report.pdf
+hallucheck citations --text answer.md
+hallucheck doctor         # what is set up, and how to fix what is not
+hallucheck build-sandbox  # needed once, to run test cases
 ```
 
-To test individual pieces:
+Add `--json` for machine-readable output. Try it on the sample files:
 
 ```bash
-python -m agents.spec_parser            # spec parsing only
-python agents/code_analyzer.py           # AST extraction only (no LLM)
-python -m agents.fabricated_api_checker  # fabricated-API check only
-python -m agents.scope_creep_checker     # scope-creep check only
-python -m agents.spec_deviation_checker  # spec-deviation check only
-python -m eval.scorer                    # fabricated-API golden set scoring
-python -m eval.scorer_scope_creep        # scope-creep golden set scoring
-python -m eval.scorer_spec_deviation     # spec-deviation golden set scoring
-python eval/regression_gate.py           # fast (deterministic-only) CI gate
-python eval/regression_gate.py --full    # adds the LLM-based checks, on the core golden cases
-python eval/regression_gate.py --full --all-cases   # every golden case (about 70 LLM calls)
-python -m eval.verify_labels             # check golden labels against the real libraries
+hallucheck --spec data/sample_docs/sample_spec.txt --code data/sample_docs/sample_code.py --test-cases data/sample_docs/sample_test_cases.json
 ```
 
-Add `--mlflow` to the gate or to any scorer to log its results to MLflow.
-
-Unit tests use no network and no API key:
-
-```bash
-pip install -r requirements-dev.txt
-python -m pytest
-```
-
-### CLI exit codes
-
-| Code | Meaning |
+| Exit code | Meaning |
 |---|---|
-| 0 | No problems found. Unverified results may remain; their number is printed |
-| 1 | A problem was found: fabricated API, scope creep, spec deviation or syntax error |
-| 2 | A checker or an input file failed, and no problem was found |
+| 0 | No problem found. Unverified results may remain; their number is printed |
+| 1 | A problem was found |
+| 2 | The tool could not do its job, and no problem was found |
 
-## How it works
+To check every pull request of a project, copy
+[examples/check-pull-request.yml](examples/check-pull-request.yml) into its
+`.github/workflows/` folder. It needs no key.
 
-1. **Code Analyzer** -- parses generated code via AST, extracts functions,
-   imports, and calls (fully deterministic, no LLM). A syntax error is
-   reported here and ends the run
-2. **Spec Parser** -- breaks the requirement into checkable criteria
-3. **Fabricated API Checker** -- deterministic check: do imports/calls
-   actually exist? Checks both the package level (PyPI/stdlib) and the
-   attribute level (does `requests.fetch_url` actually exist on `requests`?)
-4. **Scope Creep Checker** -- LLM-judgment check: does each function serve a
-   requested criterion, or is it unrequested? Distinguishes legitimate
-   private helpers from genuine scope creep.
-5. **Spec Deviation Checker** -- does the requested function actually behave
-   correctly? Runs real test cases when available (ground truth); falls
-   back to LLM-judgment otherwise. Only judges functions the spec actually
-   asked for -- helpers and creep functions are correctly left to the
-   scope-creep checker.
-6. **Orchestrator** -- wires all of the above into one LangGraph pipeline,
-   producing a single combined report
-7. **MLOps loop** -- golden datasets + scorers for all three checks, logged
-   to MLflow on request, with a CI regression gate that blocks a merge if detection
-   accuracy drops below threshold
+## Results
 
-## Stack
+<!-- results: written by eval/report.py -->
+**Public datasets**
 
-Python, LangChain/LangGraph, Gemini API, `ast` module, MLflow, GitHub Actions
+| Check | Sample | Precision (95% CI) | Recall (95% CI) | F1 (95% CI) | Model | Date |
+| --- | --- | --- | --- | --- | --- | --- |
 
-## Why this matters
+The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code.
 
-Research shows LLMs hallucinate package names in roughly 5-22% of code
-suggestions depending on model and language -- some of those fake package
-names have been registered by attackers (a supply-chain attack technique
-called "slopsquatting"). Most teams have no systematic way to catch this,
-or the subtler failures (scope creep, spec deviation), before code merges.
-HalluCheck is the verification layer for exactly that gap.
+**Our own cases, held-out part.** Small and self-made, so read them as a regression test, not as accuracy in the wild.
 
-## Documentation
+| Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+| Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+<!-- end of results -->
 
-See `TROUBLESHOOTING.md` for a detailed log of 17 real issues hit during
-development and how each was diagnosed and fixed -- including LLM
-non-determinism despite `temperature=0`, a multi-agent scoping bug only
-visible when checkers ran together (not in isolation), and an accidental
-secret committed to a template file, caught by GitHub's push protection
-before it ever went public.
+The method, the sources, the cases it gets wrong and how to repeat the
+measurements are in [docs/evaluation.md](docs/evaluation.md).
+
+## Known limits
+
+- An AI judgment can be wrong, in both directions. Give test cases when you can.
+- Library calls are checked against the versions installed next to HalluCheck.
+  A call into a library that is not installed is unverified.
+- A reference that no index knows is "unsupported". That is not proof it is fake.
+- Scanned PDFs have no text to read, and are refused.
+
+The full list is in [docs/known-limits.md](docs/known-limits.md).
+
+## More
+
+![Document check](docs/images/document.png)
+
+- [Architecture](docs/architecture.md): how it works and why it is built this way
+- [Add a checker](docs/adding-a-checker.md)
+- [Changelog](CHANGELOG.md)
+
+Run the tests:
+
+```bash
+pip install -r requirements-dev.txt -c requirements.lock
+python -m pytest                        # no network and no key needed
+python eval/regression_gate.py          # the gate CI runs on every push
+cd frontend && npm ci && npm run e2e    # needs Chrome
+```
+
+## Licence
+
+[MIT](LICENSE). Third-party parts are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The spec-deviation score uses data from Andriushchenko et al., "Efficient
+Hallucination Detection in Automatic Code Generation", Findings of ACL 2026,
+https://aclanthology.org/2026.findings-acl.2143/
+([data](https://github.com/datapaf/CodeHallucinationDetection), MIT, 4681508),
+with code samples from
+[Collu-Bench](https://huggingface.co/datasets/lt-asset/collu-bench)
+(BSD-3-Clause-Clear). Our subset: 200 Python samples, 100 correct, 100 wrong,
+one per task, seed 42, only rows whose label agreed with their tests. The
+claims score uses [RAGTruth](https://github.com/ParticleMedia/RAGTruth) (MIT),
+and the false-alarm test
+[HumanEvalPack](https://huggingface.co/datasets/bigcode/humanevalpack) (MIT).
