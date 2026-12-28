@@ -8,7 +8,10 @@ each check also reports precision, recall and F1 for its "problem" verdict:
 A metric is None when it is undefined (nothing flagged, or nothing to find).
 """
 
+from collections import Counter
+
 SPLITS = ("dev", "held_out")
+UNDECIDED = ("unverified", "uncertain", "MISSING")
 
 
 def compute(rows: list, positive) -> dict:
@@ -33,13 +36,34 @@ def compute(rows: list, positive) -> dict:
     }
 
 
+def context(rows: list, positive) -> dict:
+    """What precision and recall do not show: how many cases were left undecided,
+    and what answering without looking would score."""
+    problems = {positive} if isinstance(positive, str) else set(positive)
+    undecided = [r for r in rows if r["actual"] in UNDECIDED]
+    # On a tie, take the problem verdict: it is the harder baseline to beat.
+    counts = Counter(r["expected"] for r in rows)
+    common = max(counts, key=lambda label: (counts[label], label in problems, label)) if rows else None
+    always = compute([{**r, "actual": common} for r in rows], positive)
+    flag_all = compute([{**r, "actual": next(iter(problems))} for r in rows], positive)
+    return {
+        "unverified": {"count": len(undecided), "rate": len(undecided) / len(rows) if rows else 0,
+                       "on_problems": sum(r["expected"] in problems for r in undecided)},
+        "most_common": {"answer": common, "count": counts[common] if rows else 0,
+                        **{k: always[k] for k in ("accuracy", "precision", "recall", "f1")}},
+        "flag_everything_f1": flag_all["f1"],
+    }
+
+
 def summarise(rows: list, positive, cases: int) -> dict:
     """Overall metrics, the same per split, and the rows that were wrong."""
     return {
         **compute(rows, positive),
         "cases": cases,
         "positive": [positive] if isinstance(positive, str) else sorted(positive),
-        "splits": {s: compute([r for r in rows if r["split"] == s], positive) for s in SPLITS},
+        **context(rows, positive),
+        "splits": {s: {**compute(part, positive), **context(part, positive)}
+                   for s in SPLITS for part in [[r for r in rows if r["split"] == s]]},
         "mismatches": [r for r in rows if r["expected"] != r["actual"]],
     }
 

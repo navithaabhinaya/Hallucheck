@@ -21,6 +21,7 @@ from pathlib import Path
 
 import config
 from agents.spec_deviation_checker import _extract_function_source, _used_code, run_llm_judge
+from eval.metrics import context
 from eval.stats import with_intervals
 from services.llm import exact_model
 from services.runtime import RunContext, use_run
@@ -38,21 +39,21 @@ def load_progress(path: Path) -> list:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def summarise(rows: list, dataset_size: int) -> dict:
+def summarise(rows: list, dataset_size: int, specs: dict) -> dict:
     # "uncertain" is not "fail", so an uncertain answer on wrong code is a miss.
     scored = [{**r, "actual": r["verdict"]} for r in rows]
     result = with_intervals(scored, "fail")
+    result.update(context(scored, "fail"))
     result.update({
         "check": "spec_deviation",
         "dataset": "code_benchmark.jsonl",
         "dataset_size": dataset_size,
         "sample_size": len(rows),
         "sample_seed": SEED,
-        "uncertain": sum(r["verdict"] == "uncertain" for r in rows),
         "model": exact_model(),
         "prompt_version": config.PROMPT_VERSION,
         "date": date.today().isoformat(),
-        "wrong": [{k: r[k] for k in ("id", "expected", "verdict", "reason")}
+        "wrong": [{**{k: r[k] for k in ("id", "expected", "verdict", "reason")}, "spec": specs.get(r["id"], "")}
                   for r in rows if r["verdict"] != r["expected"]],
     })
     return result
@@ -86,7 +87,7 @@ def main() -> None:
 
     wanted = {r["id"] for r in order}
     rows = [r for r in load_progress(path) if r["id"] in wanted]
-    summary = summarise(rows, len(dataset))
+    summary = summarise(rows, len(dataset), {r["id"]: r["spec"] for r in dataset})
     Path("eval/results/benchmark_code.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "wrong"}, indent=2))
 

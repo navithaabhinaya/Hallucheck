@@ -30,13 +30,14 @@ def load_benchmarks() -> dict:
 
 
 def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
-    keep = ("cases", "total", "accuracy", "precision", "recall", "f1", "splits")
+    keep = ("cases", "total", "accuracy", "precision", "recall", "f1", "splits", "unverified", "most_common", "flag_everything_f1")
     everything = load()
     everything[check] = {
         "title": title,
         **{k: results[k] for k in keep},
         # Only for spec deviation: how many verdicts came from test runs, and from the model
         "methods": results.get("method_counts"),
+        "model_only": results.get("model_only"),
         "positive": sorted(results["positive"]),
         "model": exact_model() if uses_llm else None,
         "prompt_version": config.PROMPT_VERSION if uses_llm else None,

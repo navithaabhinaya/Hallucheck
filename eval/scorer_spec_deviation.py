@@ -33,7 +33,7 @@ from agents.spec_deviation_checker import check_spec_deviation
 from eval.golden_set_spec_deviation import GOLDEN_SET
 from eval.progress import QuotaReached
 from services.runtime import RunContext, use_run
-from eval.metrics import for_mlflow, scorer_main, summarise
+from eval.metrics import compute, context, for_mlflow, scorer_main, summarise
 
 
 def _judge(case: dict, functions: list) -> dict:
@@ -49,6 +49,7 @@ def run_scorer(core_only: bool = False, progress=None) -> dict:
     cases = [c for c in GOLDEN_SET if c.get("core") or not core_only]
     rows = []
     scoping_violations = []  # cases where an unexpected function appeared
+    judged = []  # the rows the model decided, without a test run
     method_counts = {"test_execution": 0, "llm_judge": 0}
 
     for case in cases:
@@ -75,10 +76,13 @@ def run_scorer(core_only: bool = False, progress=None) -> dict:
             if method:
                 method_counts[method] += 1
             add(name, expected, verdict)
+            if method == "llm_judge":
+                judged.append(rows[-1])
 
     return {
         **summarise(rows, positive="fail", cases=len(cases)),
         "method_counts": method_counts,
+        "model_only": {**compute(judged, "fail"), **context(judged, "fail")},
         "scoping_violations": scoping_violations,
     }
 

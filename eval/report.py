@@ -58,6 +58,61 @@ def not_measured(own: dict, public: dict) -> str:
     return f"**Not measured: {' and '.join(missing)}.**{default}"
 
 
+def unverified(r: dict) -> str:
+    return f"{r['unverified']['count']} of {r['total']} ({pct(r['unverified']['rate'])})"
+
+
+def baseline(r: dict) -> str:
+    """The most common answer, given every time."""
+    b = r["most_common"]
+    return f"always \"{b['answer'].replace('_', ' ')}\": accuracy {pct(b['accuracy'])}, F1 {pct(b['f1'])}"
+
+
+def model_table(own: dict, public: dict) -> str:
+    """Every check that asks a model, on every dataset it was measured on."""
+    rows = []
+
+    def add(name, r, ranges=False):
+        rows.append([name, unverified(r), pct(r["accuracy"]),
+                     *(with_range(r, m) if ranges else pct(r[m]) for m in METRICS), baseline(r), pct(r["flag_everything_f1"])])
+
+    if "code" in public:
+        add("Spec deviation, code benchmark", public["code"], True)
+    if "claims" in public:
+        add("Claims, RAGTruth", public["claims"], True)
+    if "spec_deviation" in own:
+        add("Spec deviation, own cases, only those the model judged (both splits)", own["spec_deviation"]["model_only"])
+    for check, name in (("claims", "Claims"), ("scope_creep", "Scope creep")):
+        if check in own:
+            add(f"{name}, own cases, held out", own[check]["splits"]["held_out"])
+    return table(["Check and data", "Unverified", "Accuracy", "Precision", "Recall", "F1",
+                  "Most common answer", "F1 of flagging everything"], rows)
+
+
+HOW_COUNTED = """**How unverified cases are counted.** "Unverified" (or "uncertain") never counts
+as flagged, and no case is left out of a score:
+
+- On a real problem it is a miss, so it lowers recall and F1.
+- On something fine it is not a false alarm, so precision does not change.
+- Either way it counts as wrong in accuracy.
+
+**What to compare with.** "Most common answer" is what you would score by always
+giving the label that occurs most, without looking. If that label is "fine",
+nothing is ever flagged and its F1 is 0%, which is easy to beat. So the last
+column also gives the F1 of flagging everything."""
+
+
+def verdict_on(r: dict) -> str:
+    """Says plainly whether a benchmark score beats answering without looking."""
+    best = max(r["most_common"]["f1"] or 0, r["flag_everything_f1"] or 0)
+    low, high = r["ci95"]["f1"]
+    if low > best:
+        return f"The F1 is better than the best answer without looking ({pct(best)}), also at the low end of its range."
+    if high < best:
+        return f"**The F1 is worse than flagging everything ({pct(best)}).**"
+    return f"**The F1 range includes {pct(best)}, the score of flagging everything, so on F1 this check is not shown to be better than that.**"
+
+
 def own_table(own: dict) -> str:
     rows = []
     for check in OWN:
@@ -91,45 +146,61 @@ def false_alarms(r: dict) -> str:
 def summary(own: dict, public: dict) -> str:
     return "\n\n".join(["**Public datasets**", public_table(public), false_alarms(public["false_alarms"]),
                         "**Our own cases, held-out part.** Small and self-made, so read them as a regression test, "
-                        "not as accuracy in the wild.", own_table(own), not_measured(own, public)]).strip()
+                        "not as accuracy in the wild.", own_table(own),
+                        "**Checks that ask a model, in detail**", model_table(own, public), HOW_COUNTED, not_measured(own, public)]).strip()
+
+
+def examples(missed: list, alarms: list, undecided: list) -> list:
+    """Up to 5, in the order they were drawn, not picked by hand: missed problems
+    first, but at least one of every kind that occurred."""
+    chosen = missed[:5 - min(len(alarms), 2) - min(len(undecided), 1)] + alarms[:2] + undecided[:1]
+    rest = [w for w in missed + alarms + undecided if w not in chosen]
+    return (chosen + rest)[:5]
 
 
 def code_section(r: dict) -> str:
-    wrong = [w for w in r["wrong"]]
-    missed = sum(w["expected"] == "fail" for w in wrong)
-    examples = [w for w in wrong if w["expected"] == "fail"][:3] + [w for w in wrong if w["expected"] == "pass"][:3]
+    wrong = r["wrong"]
+    missed = [w for w in wrong if w["expected"] == "fail" and w["verdict"] == "pass"]
+    alarms = [w for w in wrong if w["expected"] == "pass" and w["verdict"] == "fail"]
+    undecided = [w for w in wrong if w["verdict"] == "uncertain"]
     return f"""## Spec deviation: 200 real AI-written functions
 
 The model got only the spec and the code. It never saw the tests, the label or
-which model wrote the code. "Positive" means "this function is wrong". An
-"uncertain" answer counts as a miss on wrong code.
+which model wrote the code. "Positive" means "this function is wrong".
 
 - Sample: {r['sample_size']} of {r['dataset_size']} functions, drawn at random with seed {r['sample_seed']}
 - Model `{r['model']}`, prompt version {r['prompt_version']}, {r['date']}
-- Accuracy {with_range(r, 'accuracy')}. The full set is half correct and half wrong, so guessing gives about 50%
+- Unverified: {unverified(r)}, of which {r['unverified']['on_problems']} were wrong functions and count as misses
 - Precision {with_range(r, 'precision')}, recall {with_range(r, 'recall')}, F1 {with_range(r, 'f1')}
-- Uncertain answers: {r['uncertain']}
+- Accuracy {with_range(r, 'accuracy')}
+- Most common answer, {baseline(r)}. The full set is half correct and half wrong
+- {verdict_on(r)}
 
 These scores are for the model's judgment alone. In normal use, test cases
 settle the question whenever you give any, and the model is only the fallback.
 
-It got {len(wrong)} wrong: {missed} wrong functions not caught, {len(wrong) - missed} correct functions not passed. Examples:
+It got {len(wrong)} wrong: {len(missed)} wrong functions passed, {len(alarms)} correct functions flagged,
+{len(undecided)} left undecided. Examples, in the order they were drawn:
 
-{table(["Case", "Truth", "Verdict", "The model's reason"], [[w["id"], w["expected"], w["verdict"], cell(w["reason"])] for w in examples])}
+{table(["Case", "Spec", "Truth", "Verdict", "The model's reason"], [[w["id"], cell(w["spec"]), w["expected"], w["verdict"], cell(w["reason"])] for w in examples(missed, alarms, undecided)])}
 """
 
 
 def claims_section(r: dict) -> str:
-    missed = [w for w in r["wrong"] if w["expected"] != "supported"]
+    problems = [w for w in r["wrong"] if w["expected"] != "supported"]
+    missed = [w for w in problems if w["actual"] == "supported"]
+    undecided = [w for w in problems if w["actual"] == "unverified"]
     alarms = [w for w in r["wrong"] if w["expected"] == "supported"]
     return f"""## Claims: RAGTruth
 
 - Sample: {r['responses']} of {r['dataset_size']} good-quality question-answering and summary responses from the test split,
   drawn at random with seed {r['sample_seed']}, giving {r['claims']} claims
 - Model `{r['model']}`, prompt version {r['prompt_version']}, {r['date']}
-- Accuracy {with_range(r, 'accuracy')}
+- Unverified: {unverified(r)}, of which {r['unverified']['on_problems']} were hallucinated claims and count as misses
 - Precision {with_range(r, 'precision')}, recall {with_range(r, 'recall')}, F1 {with_range(r, 'f1')}
-- Claims left unverified: {r['unverified']}
+- Accuracy {with_range(r, 'accuracy')}. Here the exact verdict has to match
+- Most common answer, {baseline(r)}
+- {verdict_on(r)}
 
 RAGTruth marks spans of text, and we judge whole claims, so the labels had to
 be mapped. A claim counts as hallucinated if it overlaps a marked span:
@@ -139,9 +210,10 @@ verdict. Record-to-text responses are left out, because their sources are not
 documents. Claims from one response are not independent, so the intervals
 come from resampling whole responses.
 
-It got {len(r['wrong'])} wrong: {len(missed)} hallucinated claims not flagged, {len(alarms)} good claims flagged or left unverified. Examples:
+It got {len(r['wrong'])} wrong on that question: {len(missed)} hallucinated claims called supported, {len(undecided)} hallucinated
+claims left unverified, {len(alarms)} good claims flagged. Examples, in the order they were drawn:
 
-{table(["Claim", "Truth", "Verdict"], [[cell(w["item"]), w["expected"], w["actual"]] for w in missed[:3] + alarms[:3]])}
+{table(["Claim", "Truth", "Verdict"], [[cell(w["item"]), w["expected"], w["actual"]] for w in examples(missed, alarms, undecided)])}
 """
 
 
@@ -151,19 +223,28 @@ def own_section(own: dict) -> str:
         if check not in own:
             continue
         r = own[check]
-        rows = [[name, r["splits"][key]["total"], pct(r["splits"][key]["accuracy"]),
-                 *(pct(r["splits"][key][m]) for m in METRICS)] for name, key in (("Held out", "held_out"), ("Development", "dev"))]
+        splits = [("Held out", r["splits"]["held_out"]), ("Development", r["splits"]["dev"])]
+        if r["model"] and r.get("methods"):
+            splits.append(("Both, only those the model judged", r["model_only"]))
+        header = ["Split", "Labels", "Accuracy", "Precision", "Recall", "F1"]
+        rows = [[name, m["total"], pct(m["accuracy"]), *(pct(m[k]) for k in METRICS)] for name, m in splits]
+        if r["model"]:
+            header += ["Unverified", "Most common answer"]
+            rows = [row + [unverified(m), baseline(m)] for row, (_, m) in zip(rows, splits)]
         model = f"Judged by: {model_of(r)}" + (f", prompt version {r['prompt_version']}" if r["model"] else "")
         parts.append(f"### {r['title']}\n\n{r['cases']} cases, {r['total']} labels. {model}, {r['date']}. "
-                     f"Positive: {', '.join(p.replace('_', ' ') for p in r['positive'])}.\n\n"
-                     + table(["Split", "Labels", "Accuracy", "Precision", "Recall", "F1"], rows))
-        if r["wrong_dev"]:
-            parts.append("Wrong development cases:\n\n" + table(
+                     f"Positive: {', '.join(p.replace('_', ' ') for p in r['positive'])}.\n\n" + table(header, rows))
+        wrong, hidden = r["wrong_dev"], r["wrong_held_out_count"]
+        if wrong:
+            parts.append(f"Wrong development labels ({min(len(wrong), 5)} of {len(wrong)} shown):\n\n" + table(
                 ["Case", "Item", "Truth", "Verdict"],
                 [[cell(w["case"]), cell(w["item"], 120), w["expected"].replace("_", " "), w["actual"].replace("_", " ")]
-                 for w in r["wrong_dev"][:6]]))
-        if r["wrong_held_out_count"]:
-            parts.append(f"{r['wrong_held_out_count']} held-out labels were wrong. They are not listed, so that nobody tunes on them.")
+                 for w in wrong[:5]]))
+        else:
+            parts.append("No development label was wrong, so there is no example to show from this set."
+                         + (" The benchmark above has real ones." if check in ("claims", "spec_deviation") else ""))
+        if hidden:
+            parts.append(f"Wrong held-out labels: {hidden}. They are counted but not listed, so that nobody tunes on them.")
     return "\n\n".join(parts)
 
 

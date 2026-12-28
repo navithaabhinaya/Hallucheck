@@ -136,3 +136,41 @@ def test_a_local_model_is_named_with_its_digest(monkeypatch):
     monkeypatch.setattr(config, "MODEL_NAME", "qwen3:4b")
     monkeypatch.setattr(client.requests, "get", lambda *a, **k: types.SimpleNamespace(json=lambda: tags))
     assert client.exact_model() == "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)"
+
+
+def test_context_counts_undecided_cases_and_the_answer_without_looking():
+    from eval.metrics import context
+
+    rows = [row("ok", "ok"), row("ok", "uncertain"), row("ok", "bad"), row("bad", "unverified"), row("bad", "MISSING")]
+    c = context(rows, "bad")
+    assert c["unverified"] == {"count": 3, "rate": 0.6, "on_problems": 2}
+    assert (c["most_common"]["answer"], c["most_common"]["accuracy"], c["most_common"]["f1"]) == ("ok", 0.6, 0)
+    assert round(c["flag_everything_f1"], 3) == round(4 / 7, 3)
+    m = compute(rows, "bad")  # undecided problems are misses; undecided good items are no false alarms
+    assert (m["false_negatives"], m["false_positives"], m["accuracy"]) == (2, 1, 0.2)
+
+
+def test_a_tie_uses_the_harder_baseline():
+    from eval.metrics import context
+
+    b = context([row("ok", "ok"), row("bad", "bad")], "bad")["most_common"]
+    assert b["answer"] == "bad" and round(b["f1"], 3) == 0.667
+
+
+def test_report_examples_include_every_kind_of_mistake():
+    from eval.report import examples
+
+    assert examples(list("abcdef"), list("XY"), ["u"]) == ["a", "b", "X", "Y", "u"]
+    assert examples(["a"], list("VWXYZ"), []) == ["a", "V", "W", "X", "Y"]
+    assert examples([], [], ["u"]) == ["u"]
+
+
+def test_a_score_no_better_than_guessing_is_called_that():
+    from eval.report import verdict_on
+
+    def result(low, high):
+        return {"ci95": {"f1": [low, high]}, "most_common": {"f1": 0.0}, "flag_everything_f1": 0.667}
+
+    assert "better than" in verdict_on(result(0.7, 0.8)) and "**" not in verdict_on(result(0.7, 0.8))
+    assert "not shown to be better" in verdict_on(result(0.6, 0.8))
+    assert "worse than" in verdict_on(result(0.3, 0.5))

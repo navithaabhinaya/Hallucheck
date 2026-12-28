@@ -25,6 +25,7 @@ from pathlib import Path
 
 import config
 from documents.claims import split_claims
+from eval.metrics import context
 from eval.progress import Progress, QuotaReached
 from eval.scorer_claims import PROBLEMS, judge
 from eval.stats import cluster_intervals
@@ -79,9 +80,8 @@ def main() -> None:
                          "expected": label(claim, response["labels"])})
 
     summary = {
-        **cluster_intervals(rows, PROBLEMS), "check": "claims", "dataset": "RAGTruth test split, QA and Summary",
+        **cluster_intervals(rows, PROBLEMS), **context(rows, PROBLEMS), "check": "claims", "dataset": "RAGTruth test split, QA and Summary",
         "dataset_size": len(responses), "responses": done, "claims": len(rows), "sample_seed": SEED,
-        "unverified": sum(r["actual"] == "unverified" for r in rows),
         "model": exact_model(), "prompt_version": config.PROMPT_VERSION,
         "date": date.today().isoformat(),
         "wrong": [r for r in rows if (r["expected"] in PROBLEMS) != (r["actual"] in PROBLEMS)],
