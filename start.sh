@@ -15,7 +15,7 @@ for candidate in python3 python3.14 python3.13 python3.12; do
 done
 [ -x venv/bin/python ] || [ -n "$python" ] || stop "Python 3.12 or newer is needed: https://www.python.org/downloads/"
 command -v npm >/dev/null || stop "Node.js 22 or newer is needed: https://nodejs.org/"
-node -e 'process.exit(parseInt(process.versions.node) < 22)' || stop "Node.js $(node -v) is too old. Install version 22 or newer: https://nodejs.org/"
+node -e 'process.exit(parseInt(process.versions.node) < 22 ? 1 : 0)' || stop "Node.js $(node -v) is too old. Install version 22 or newer: https://nodejs.org/"
 
 # --- Install, only when something changed ---
 [ -x venv/bin/python ] || "$python" -m venv venv
