@@ -174,3 +174,34 @@ def test_a_score_no_better_than_guessing_is_called_that():
     assert "better than" in verdict_on(result(0.7, 0.8)) and "**" not in verdict_on(result(0.7, 0.8))
     assert "not shown to be better" in verdict_on(result(0.6, 0.8))
     assert "worse than" in verdict_on(result(0.3, 0.5))
+
+
+def test_a_new_version_of_one_check_keeps_the_scores_of_the_others(monkeypatch, tmp_path):
+    from eval import progress, results_file
+
+    assert config.version_of("spec_deviation") != config.version_of("claims") == config.PROMPT_VERSION
+    monkeypatch.setattr(results_file, "PATH", tmp_path / "latest.json")
+    same = {"prompt_version": config.PROMPT_VERSION}
+    (tmp_path / "latest.json").write_text(json.dumps({"claims": same, "scope_creep": same, "spec_deviation": same}))
+    (tmp_path / "benchmark_code.json").write_text(json.dumps({**same, "check": "spec_deviation"}))
+    (tmp_path / "benchmark_claims.json").write_text(json.dumps({**same, "check": "claims"}))
+    assert set(results_file.load()) == {"claims", "scope_creep"}
+    assert set(results_file.load_benchmarks()) == {"claims"}
+    assert progress.Progress("spec_deviation").path != progress.Progress("claims").path
+    assert progress.Progress("ragtruth").path.name.endswith(f"{config.PROMPT_VERSION}.jsonl")
+
+
+def test_every_spec_deviation_verdict_is_accounted_for(llm, monkeypatch):
+    llm.replies["spec_deviation_checker"] = '{"function_name": "f", "verdict": "pass", "reason": "ok"}'
+    results = scorer_spec_deviation.run_scorer()
+    assert sum(results["method_counts"].values()) == results["total"] == 31
+    assert results["method_counts"]["parser"] == 1
+
+
+def test_the_spec_judge_may_answer_with_1000_tokens(monkeypatch, llm):
+    from agents.spec_deviation_checker import run_llm_judge
+
+    seen = []
+    monkeypatch.setattr("services.llm._send", lambda m, task, max_tokens, schema: seen.append(max_tokens) or "{}")
+    run_llm_judge("f", "def f(): ...", "spec")
+    assert seen == [1000]

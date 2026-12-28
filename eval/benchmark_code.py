@@ -28,11 +28,12 @@ from services.runtime import RunContext, use_run
 
 DATA = Path("data/benchmarks/code_benchmark.jsonl")
 SEED = 42
+UNREADABLE = "did not return valid JSON"  # with an enforced schema, this means cut off at the limit
 
 
 def progress_file() -> Path:
     model = config.MODEL_NAME.replace("/", "_").replace(":", "_")
-    return Path(f"data/benchmarks/results/code_{model}_{config.PROMPT_VERSION}.jsonl")
+    return Path(f"data/benchmarks/results/code_{model}_{config.version_of("spec_deviation")}.jsonl")
 
 
 def load_progress(path: Path) -> list:
@@ -51,7 +52,9 @@ def summarise(rows: list, dataset_size: int, specs: dict) -> dict:
         "sample_size": len(rows),
         "sample_seed": SEED,
         "model": exact_model(),
-        "prompt_version": config.PROMPT_VERSION,
+        "prompt_version": config.version_of("spec_deviation"),
+        "max_answer_tokens": config.SPEC_DEVIATION_MAX_TOKENS,
+        "cut_off": sum(UNREADABLE in r["reason"] for r in rows),
         "date": date.today().isoformat(),
         "wrong": [{**{k: r[k] for k in ("id", "expected", "verdict", "reason")}, "spec": specs.get(r["id"], "")}
                   for r in rows if r["verdict"] != r["expected"]],
@@ -88,8 +91,12 @@ def main() -> None:
     wanted = {r["id"] for r in order}
     rows = [r for r in load_progress(path) if r["id"] in wanted]
     summary = summarise(rows, len(dataset), {r["id"]: r["spec"] for r in dataset})
+    # The first 100 are also scored alone, to compare with the superseded run (docs/evaluation.md).
+    first = {r["id"] for r in order[:100]}
+    summary["first_100"] = {k: v for k, v in summarise([r for r in rows if r["id"] in first], len(dataset), {}).items()
+                            if k != "wrong"}
     Path("eval/results/benchmark_code.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in summary.items() if k != "wrong"}, indent=2))
+    print(json.dumps({k: v for k, v in summary.items() if k not in ("wrong", "first_100")}, indent=2))
 
 
 if __name__ == "__main__":

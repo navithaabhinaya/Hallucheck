@@ -82,7 +82,7 @@ def main() -> None:
     summary = {
         **cluster_intervals(rows, PROBLEMS), **context(rows, PROBLEMS), "check": "claims", "dataset": "RAGTruth test split, QA and Summary",
         "dataset_size": len(responses), "responses": done, "claims": len(rows), "sample_seed": SEED,
-        "model": exact_model(), "prompt_version": config.PROMPT_VERSION,
+        "model": exact_model(), "prompt_version": config.version_of("claims"),
         "date": date.today().isoformat(),
         "wrong": [r for r in rows if (r["expected"] in PROBLEMS) != (r["actual"] in PROBLEMS)],
     }

@@ -45,7 +45,7 @@ def model_of(r: dict) -> str:
     methods = r.get("methods")
     if not methods:
         return f"`{r['model']}`"
-    return f"{methods['test_execution']} verdicts by test runs, {methods['llm_judge']} by `{r['model']}`"
+    return f"{methods['test_execution']} verdicts by test runs, {methods['llm_judge']} by `{r['model']}`, {methods['parser']} by the parser (syntax error)"
 
 
 def not_measured(own: dict, public: dict) -> str:
@@ -170,7 +170,8 @@ which model wrote the code. "Positive" means "this function is wrong".
 
 - Sample: {r['sample_size']} of {r['dataset_size']} functions, drawn at random with seed {r['sample_seed']}
 - Model `{r['model']}`, prompt version {r['prompt_version']}, {r['date']}
-- Unverified: {unverified(r)}, of which {r['unverified']['on_problems']} were wrong functions and count as misses
+- Unverified: {unverified(r)}, of which {r['unverified']['on_problems']} were wrong functions and count as misses.
+  {r['cut_off']} of them were cut off at the limit of {r['max_answer_tokens']} tokens
 - Precision {with_range(r, 'precision')}, recall {with_range(r, 'recall')}, F1 {with_range(r, 'f1')}
 - Accuracy {with_range(r, 'accuracy')}
 - Most common answer, {baseline(r)}. The full set is half correct and half wrong
@@ -183,6 +184,32 @@ It got {len(wrong)} wrong: {len(missed)} wrong functions passed, {len(alarms)} c
 {len(undecided)} left undecided. Examples, in the order they were drawn:
 
 {table(["Case", "Spec", "Truth", "Verdict", "The model's reason"], [[w["id"], cell(w["spec"]), w["expected"], w["verdict"], cell(w["reason"])] for w in examples(missed, alarms, undecided)])}
+"""
+
+
+def change_section(old: dict, new: dict) -> str:
+    def line(name, r):
+        return [name, r["max_answer_tokens"], r["cut_off"], unverified(r), *(with_range(r, m) for m in METRICS), with_range(r, "accuracy")]
+
+    cut = old["cut_off_verdicts"]
+    return f"""### What changed during the benchmark
+
+The benchmark itself exposed a fault. Answers of the local model were limited to
+{old['max_answer_tokens']} tokens, and {old['cut_off']} of the first {old['total']} were cut off in the middle of the explanation.
+A cut-off answer cannot be read, so it ended as "unverified". No wrong verdict was
+shown, but the score was flattered: in {cut['fail_on_correct_code']} of the {old['cut_off']}, the model had already written "fail"
+about correct code.
+
+The limit was raised once, to {new['max_answer_tokens']} tokens, a value fixed before the new run and not
+adjusted after it. The prompt, the model and the reading of answers stayed the
+same. All {new['dataset_size']} functions and our own spec-deviation cases were then run again. The
+other checks never used this limit, so their results stand.
+
+The same first {old['total']} functions, before and after:
+
+{table(["Run", "Token limit", "Cut off", "Unverified", "Precision", "Recall", "F1", "Accuracy"], [line(f"Before ({old['prompt_version']})", old), line(f"After ({new['prompt_version']})", new["first_100"])])}
+
+Because the benchmark prompted this change, its new score is not fully independent of it.
 """
 
 
@@ -260,16 +287,18 @@ in `eval/results/`. Nothing is typed by hand.
 
 - **A score belongs to the model named beside it.** Another model can do better
   or worse. {not_measured(own, public)}
-- **One version.** All model scores are for prompt version {config.PROMPT_VERSION}, which also covers
-  how answers are read. Scores of older versions are left out, not mixed in.
+- **One version per check.** A version covers the prompt, how answers are read and how long they
+  may be. Spec deviation is at {config.version_of("spec_deviation")}, claims and scope creep at {config.version_of("claims")}. Scores of older
+  versions are left out. The one exception is the comparison with the earlier code benchmark run below.
 - **The public datasets are public.** The model may have seen them in training,
   which would make these scores too good.
-- **They were only used for scoring.** No prompt or rule was changed because of
-  a result on them.
+- **They were only used for scoring, with one exception.** No prompt or rule was changed because of
+  a result on them. One technical limit was: the code benchmark exposed answers that
+  were cut off, see "What changed during the benchmark".
 - **Ranges are 95% confidence intervals.** Wilson intervals for proportions,
   bootstrap for F1 and for claims.
 
-{code_section(public['code']) if 'code' in public else ''}
+{code_section(public['code']) + chr(10) + change_section(results_file.load_superseded(), public['code']) if 'code' in public else ''}
 {claims_section(public['claims']) if 'claims' in public else ''}
 ## Fabricated APIs: false alarms on correct code
 

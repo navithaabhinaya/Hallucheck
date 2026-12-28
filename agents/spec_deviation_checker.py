@@ -60,7 +60,7 @@ import re
 
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import PROMPT_VERSION
+import config
 from sandbox import client as sandbox
 from sandbox.client import SandboxUnavailable
 from services.llm import TEXT, LLMBadOutput, LLMError, ask_json, object_schema, problem_with
@@ -82,7 +82,7 @@ class DeviationCheckResult:
     verdict: str            # "pass" | "fail" | "uncertain"
     method: str              # "test_execution" | "llm_judge"
     reason: str
-    prompt_version: str = PROMPT_VERSION
+    prompt_version: str = config.version_of("spec_deviation")
     line: int = 0
     error: Optional[str] = None  # set when the check could not run at all
 
@@ -156,7 +156,7 @@ def run_llm_judge(
             "raw_spec": raw_spec,
             "function_code": function_source,
             "context": context or "(none)",
-        }, task="spec_deviation_checker", max_tokens=300, schema=schema)
+        }, task="spec_deviation_checker", max_tokens=config.SPEC_DEVIATION_MAX_TOKENS, schema=schema)
         if problem := problem_with(parsed, schema):
             raise LLMBadOutput(f"The model's answer cannot be used: {problem}")
     except LLMError as e:

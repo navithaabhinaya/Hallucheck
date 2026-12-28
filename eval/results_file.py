@@ -18,15 +18,20 @@ def load() -> dict:
 
 
 def _current(results: dict) -> dict:
-    """Drops LLM scores of another prompt version: they say nothing about this one."""
+    """Drops LLM scores of an older version of their check: they say nothing about this one."""
     return {name: r for name, r in results.items()
-            if r.get("prompt_version") in (None, config.PROMPT_VERSION)}
+            if r.get("prompt_version") in (None, config.version_of(r.get("check", name)))}
 
 
 def load_benchmarks() -> dict:
     """Scores on public datasets, written by the eval.benchmark_* scripts."""
     return _current({p.stem.removeprefix("benchmark_"): json.loads(p.read_text())
                      for p in sorted(PATH.parent.glob("benchmark_*.json"))})
+
+
+def load_superseded() -> dict:
+    """The code benchmark's first run, kept only for the before-and-after comparison."""
+    return json.loads((PATH.parent / "superseded_code_first_100.json").read_text())
 
 
 def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
@@ -40,7 +45,7 @@ def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
         "model_only": results.get("model_only"),
         "positive": sorted(results["positive"]),
         "model": exact_model() if uses_llm else None,
-        "prompt_version": config.PROMPT_VERSION if uses_llm else None,
+        "prompt_version": config.version_of(check) if uses_llm else None,
         "date": date.today().isoformat(),
         "wrong_dev": [m for m in results["mismatches"] if m["split"] == "dev"],
         "wrong_held_out_count": sum(m["split"] == "held_out" for m in results["mismatches"]),

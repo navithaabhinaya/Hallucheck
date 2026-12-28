@@ -196,7 +196,7 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens:
 
     messages = prompt.format_messages(**variables)
     key = hashlib.sha256(json.dumps(
-        [config.LLM_PROVIDER, config.MODEL_NAME, config.PROMPT_VERSION, [(m.type, m.content) for m in messages], schema]
+        [config.LLM_PROVIDER, config.MODEL_NAME, config.PROMPT_VERSION, max_tokens, [(m.type, m.content) for m in messages], schema]
     ).encode()).hexdigest()
     use_cache = run is None or run.use_cache
     if use_cache and (cached := store.cache_get("llm", key)) is not None:

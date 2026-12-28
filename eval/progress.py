@@ -20,7 +20,7 @@ class QuotaReached(Exception):
 class Progress:
     def __init__(self, name: str):
         model = config.MODEL_NAME.replace("/", "_").replace(":", "_")
-        self.path = FOLDER / f"{name}_{config.LLM_PROVIDER}_{model}_{config.PROMPT_VERSION}.jsonl"
+        self.path = FOLDER / f"{name}_{config.LLM_PROVIDER}_{model}_{config.version_of(name)}.jsonl"
         self.rows = {}
         if self.path.exists():
             for line in self.path.read_text().splitlines():

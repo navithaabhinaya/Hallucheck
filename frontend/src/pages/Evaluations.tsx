@@ -24,7 +24,7 @@ function ScoreRow({ name, scores }: { name: string; scores: Scores }) {
 
 const judgedBy = ({ model, methods }: CheckEvaluation) =>
   !model ? 'no model, lookups only'
-    : methods ? `${methods.test_execution} verdicts by test runs, ${methods.llm_judge} by ${model}` : `judged by ${model}`
+    : methods ? `${methods.test_execution} verdicts by test runs, ${methods.llm_judge} by ${model}, ${methods.parser} by the parser (syntax error)` : `judged by ${model}`
 
 function CheckCard({ check }: { check: CheckEvaluation }) {
   return (

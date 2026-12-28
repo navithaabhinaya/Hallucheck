@@ -50,7 +50,7 @@ def run_scorer(core_only: bool = False, progress=None) -> dict:
     rows = []
     scoping_violations = []  # cases where an unexpected function appeared
     judged = []  # the rows the model decided, without a test run
-    method_counts = {"test_execution": 0, "llm_judge": 0}
+    method_counts = {"test_execution": 0, "llm_judge": 0, "parser": 0}
 
     for case in cases:
         def add(item, expected, actual):
@@ -60,6 +60,7 @@ def run_scorer(core_only: bool = False, progress=None) -> dict:
         analysis = analyze_code(case["code"])
         if case.get("expected_syntax_error"):
             add("syntax", "syntax_error", "parsed" if analysis.syntax_valid else "syntax_error")
+            method_counts["parser"] += 1
             continue
 
         inputs = [case["spec"], case["code"], case["test_cases"]]

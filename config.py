@@ -36,6 +36,16 @@ LLM_RETRY_DELAYS = (2, 8)  # seconds to wait before each retry of a temporary fa
 # saved benchmark progress and published scores belong to one version, so old and
 # new results are never mixed.
 PROMPT_VERSION = "v3"
+# Checks that changed on their own, so that the scores of the others stay valid.
+CHECK_VERSIONS = {"spec_deviation": "v4"}  # v4: answers may be 1000 tokens long, not 300
+
+# Longest answer of the spec-deviation judge, for local models only (see services/llm.py).
+SPEC_DEVIATION_MAX_TOKENS = 1000
+
+
+def version_of(check: str) -> str:
+    return CHECK_VERSIONS.get(check, PROMPT_VERSION)
+
 
 # Timeout for live PyPI lookups (fabricated-API checking) — keep short so a
 # slow/unreachable network doesn't stall the whole verification pipeline.
