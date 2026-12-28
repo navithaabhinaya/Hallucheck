@@ -155,3 +155,25 @@ def test_ollama_must_answer_the_claim_judge_in_the_right_shape(monkeypatch):
     assert ids == [1, 2, 3]
     assert client._chat_model(schema=schema).format == schema
     assert client._chat_model().format == "json"
+
+
+def test_every_model_call_fixes_the_shape_of_its_answer(monkeypatch, llm):
+    schemas, send = {}, llm.send
+
+    def spy(messages, task, max_tokens=None, schema=None):
+        schemas[task] = schema
+        return send(messages, task)
+
+    monkeypatch.setattr("services.llm._send", spy)
+    # Without a reply, one failed call would stop the calls after it.
+    llm.replies.update(dict.fromkeys(["scope_creep_checker", "spec_deviation_checker", "claim_judge"], "{}"),
+                       spec_parser='{"criteria": []}')
+    run_pipeline("Write `add(a, b)`.", "def add(a, b):\n    return a + b\n\ndef extra():\n    pass\n")
+    from documents.extract import Document
+    from documents.pipeline import check_claims
+    check_claims("The bridge opened in 1932.", Document("s", ["The bridge opened in 1932."]))
+    assert set(schemas) == {"spec_parser", "scope_creep_checker", "spec_deviation_checker", "claim_judge"}
+    assert all(schemas.values())
+    names = [r["properties"]["function_name"]["const"] for r in
+             schemas["scope_creep_checker"]["properties"]["results"]["prefixItems"]]
+    assert names == ["add", "extra"]

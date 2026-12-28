@@ -15,7 +15,7 @@ from typing import List
 from langchain_core.prompts import ChatPromptTemplate
 
 from config import PROMPT_VERSION
-from services.llm import LLMBadOutput, ask_json
+from services.llm import TEXT, LLMBadOutput, ask_json, object_schema
 
 
 @dataclass
@@ -49,6 +49,10 @@ Respond ONLY with valid JSON, no markdown fences, no preamble, in this exact sha
 ])
 
 
+ANSWER_SCHEMA = object_schema(criteria={"type": "array", "minItems": 1, "items": object_schema(
+    id=TEXT, description=TEXT, kind={"enum": ["function", "behavior", "constraint"]})})
+
+
 def parse_spec(spec_text: str) -> ParsedSpec:
     """
     Parse a plain-English spec into structured criteria.
@@ -58,7 +62,7 @@ def parse_spec(spec_text: str) -> ParsedSpec:
         >>> result.criteria[0].description
         'A function that reverses a string'
     """
-    parsed = ask_json(SPEC_PARSE_PROMPT, {"spec": spec_text}, task="spec_parser")
+    parsed = ask_json(SPEC_PARSE_PROMPT, {"spec": spec_text}, task="spec_parser", schema=ANSWER_SCHEMA)
     try:
         criteria = [
             SpecCriterion(id=str(c.get("id", i)), description=c["description"], kind=c.get("kind", "behavior"))

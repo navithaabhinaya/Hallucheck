@@ -9,7 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 import config
 from documents.claims import Claim
 from documents.retrieve import Passage
-from services.llm import LLMBadOutput, ask_json
+from services.llm import TEXT, LLMBadOutput, ask_json, object_schema, tuple_schema
 
 
 @dataclass
@@ -42,14 +42,10 @@ Respond ONLY with valid JSON, with one result for every claim id:
 
 
 def answer_schema(count: int) -> dict:
-    """One result per claim, in order, so that none can be skipped or repeated."""
-    def result(number):
-        return {"type": "object", "required": ["id", "verdict", "quote", "reason"], "properties": {
-            "id": {"const": number}, "verdict": {"enum": ["supported", "contradicted", "unsupported"]},
-            "quote": {"type": "string"}, "reason": {"type": "string"}}}
-    return {"type": "object", "required": ["results"], "properties": {
-        "results": {"type": "array", "prefixItems": [result(n) for n in range(1, count + 1)],
-                    "minItems": count, "maxItems": count}}}
+    return object_schema(results=tuple_schema([
+        object_schema(id={"const": number}, verdict={"enum": ["supported", "contradicted", "unsupported"]},
+                      quote=TEXT, reason=TEXT)
+        for number in range(1, count + 1)]))
 
 
 def judge_claims(claims: List[Claim], passages: List[List[Passage]]) -> List[Judgment]:

@@ -44,7 +44,7 @@ from typing import List
 from langchain_core.prompts import ChatPromptTemplate
 
 from config import PROMPT_VERSION
-from services.llm import LLMBadOutput, ask_json
+from services.llm import TEXT, LLMBadOutput, ask_json, object_schema, tuple_schema
 from agents.spec_parser import ParsedSpec
 from agents.code_analyzer import FunctionInfo
 
@@ -132,7 +132,10 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
         "raw_spec": parsed_spec.raw_spec,
         "criteria_list": criteria_text,
         "function_list": functions_text,
-    }, task="scope_creep_checker")
+    }, task="scope_creep_checker", schema=object_schema(results=tuple_schema([
+        object_schema(function_name={"const": f.qualname},
+                      verdict={"enum": ["in_scope", "scope_creep", "uncertain"]}, justification=TEXT)
+        for f in functions])))
 
     # Methods are listed as "Class.method"; accept a bare "method" back when
     # only one listed function has that name.

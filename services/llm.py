@@ -34,6 +34,19 @@ class LLMBadOutput(LLMError):
     """It answered, but not in the format we asked for."""
 
 
+def object_schema(**properties) -> dict:
+    """A JSON object that must have exactly these properties, in this order."""
+    return {"type": "object", "required": list(properties), "properties": properties}
+
+
+def tuple_schema(items: list) -> dict:
+    """A JSON list with one entry per given schema, so none is skipped or repeated."""
+    return {"type": "array", "prefixItems": items, "minItems": len(items), "maxItems": len(items)}
+
+
+TEXT = {"type": "string"}
+
+
 def missing_setup() -> str | None:
     """Why the configured provider cannot be used at all, or None."""
     keys = {"gemini": ("GEMINI_API_KEY", config.GEMINI_API_KEY), "groq": ("GROQ_API_KEY", config.GROQ_API_KEY)}

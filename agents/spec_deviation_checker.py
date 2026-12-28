@@ -63,7 +63,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from config import PROMPT_VERSION
 from sandbox import client as sandbox
 from sandbox.client import SandboxUnavailable
-from services.llm import LLMError, ask_json
+from services.llm import TEXT, LLMError, ask_json, object_schema
 from agents.code_analyzer import FunctionInfo
 
 
@@ -154,7 +154,8 @@ def run_llm_judge(
             "raw_spec": raw_spec,
             "function_code": function_source,
             "context": context or "(none)",
-        }, task="spec_deviation_checker", max_tokens=300)
+        }, task="spec_deviation_checker", max_tokens=300, schema=object_schema(
+            function_name={"const": function_name}, verdict={"enum": ["pass", "fail", "uncertain"]}, reason=TEXT))
     except LLMError as e:
         return DeviationCheckResult(function_name, "uncertain", "llm_judge",
                                     f"Not judged: {e}", error=str(e))
