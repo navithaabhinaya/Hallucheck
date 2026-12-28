@@ -84,6 +84,16 @@ def test_lead_ins_and_fragments_are_not_claims():
     assert split_claims("Here are three facts:\nYes.\nIs that so?") == []
 
 
+@pytest.mark.parametrize("heading", ["References", "## References", "**Bibliography:**"])
+def test_reference_list_is_not_split_into_claims(heading):
+    text = f"The bridge opened in 1932.\n\n{heading}\nLeCun, Y. (2015). Deep learning. Nature. https://doi.org/10.1/x"
+    assert [c.text for c in split_claims(text)] == ["The bridge opened in 1932."]
+
+
+def test_the_word_references_in_a_sentence_changes_nothing():
+    assert len(split_claims("References are listed below.\nThe bridge opened in 1932.")) == 2
+
+
 # --- retrieval ---
 
 def test_best_passage_comes_first_and_unrelated_claims_find_nothing():

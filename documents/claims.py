@@ -15,6 +15,8 @@ ABBREVIATIONS = {
     "inc", "ltd", "co", "corp", "approx", "dept", "est", "u.s", "u.k", "a.m", "p.m", "gen", "sen", "rep", "gov",
 }
 MIN_WORDS = 3
+# A reference list is checked by the citation check; its lines are not claims.
+REFERENCE_LIST = re.compile(r"^[#*\s]*(?:references|bibliography|works cited|literature cited)[*:\s]*$", re.I | re.M)
 
 
 @dataclass
@@ -26,7 +28,9 @@ class Claim:
 
 def split_claims(text: str) -> List[Claim]:
     claims = []
-    for line in re.finditer(r"[^\n]+", text):
+    reference_list = REFERENCE_LIST.search(text)
+    end_of_prose = reference_list.start() if reference_list else len(text)
+    for line in re.finditer(r"[^\n]+", text[:end_of_prose]):
         for start, end in _sentences(line.group()):
             piece = line.group()[start:end]
             # Leave out list markers, headings and quote marks around the claim.
