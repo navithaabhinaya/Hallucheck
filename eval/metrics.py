@@ -11,11 +11,14 @@ A metric is None when it is undefined (nothing flagged, or nothing to find).
 SPLITS = ("dev", "held_out")
 
 
-def compute(rows: list, positive: str) -> dict:
-    """`rows` are dicts with "expected" and "actual"; `positive` is the problem verdict."""
-    tp = sum(r["expected"] == positive == r["actual"] for r in rows)
-    fp = sum(r["actual"] == positive != r["expected"] for r in rows)
-    fn = sum(r["expected"] == positive != r["actual"] for r in rows)
+def compute(rows: list, positive) -> dict:
+    """`rows` are dicts with "expected" and "actual"; `positive` is the verdict
+    that means "problem", or a set of them. Accuracy needs the exact verdict;
+    precision and recall only ask whether a problem was flagged."""
+    positive = {positive} if isinstance(positive, str) else set(positive)
+    tp = sum(r["expected"] in positive and r["actual"] in positive for r in rows)
+    fp = sum(r["actual"] in positive and r["expected"] not in positive for r in rows)
+    fn = sum(r["expected"] in positive and r["actual"] not in positive for r in rows)
     correct = sum(r["expected"] == r["actual"] for r in rows)
     return {
         "total": len(rows),
@@ -30,12 +33,12 @@ def compute(rows: list, positive: str) -> dict:
     }
 
 
-def summarise(rows: list, positive: str, cases: int) -> dict:
+def summarise(rows: list, positive, cases: int) -> dict:
     """Overall metrics, the same per split, and the rows that were wrong."""
     return {
         **compute(rows, positive),
         "cases": cases,
-        "positive": positive,
+        "positive": [positive] if isinstance(positive, str) else sorted(positive),
         "splits": {s: compute([r for r in rows if r["split"] == s], positive) for s in SPLITS},
         "mismatches": [r for r in rows if r["expected"] != r["actual"]],
     }
@@ -56,7 +59,7 @@ def print_results(title: str, results: dict) -> None:
         return "   n/a" if value is None else f"{value:6.1%}"
 
     print(f"\n{title}: {results['cases']} cases, {results['total']} labels "
-          f"(positive = {results['positive']})")
+          f"(positive = {' or '.join(results['positive'])})")
     print(f"  {'split':<9} {'labels':>6} {'accuracy':>9} {'precision':>10} {'recall':>7} {'F1':>7}")
     for name, m in (*results["splits"].items(), ("all", results)):
         if m["total"]:
@@ -70,3 +73,33 @@ def print_results(title: str, results: dict) -> None:
     hidden = sum(m["split"] == "held_out" for m in results["mismatches"])
     if hidden:
         print(f"  WRONG {hidden} held-out label(s), not named so that nobody tunes on them")
+
+
+def scorer_main(check: str, title: str, run_scorer, log_to_mlflow, uses_llm: bool) -> dict:
+    """The command line shared by all scorers: [--save] [--mlflow]"""
+    import argparse
+    import sys
+
+    from eval.progress import QuotaReached
+
+    parser = argparse.ArgumentParser(description=title)
+    parser.add_argument("--save", action="store_true", help="store the scores in eval/results/latest.json")
+    parser.add_argument("--mlflow", action="store_true", help="log the scores to MLflow")
+    args = parser.parse_args()
+
+    if uses_llm:
+        from eval.progress import Progress
+        try:
+            results = run_scorer(progress=Progress(check))
+        except QuotaReached as e:
+            print(f"Stopped: {e}\nFinished cases are saved. Run the same command again to continue.")
+            sys.exit(2)
+    else:
+        results = run_scorer()
+    print_results(title, results)
+    if args.save:
+        from eval import results_file
+        results_file.save(check, title, results, uses_llm)
+    if args.mlflow:
+        log_to_mlflow(results)
+    return results

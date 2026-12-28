@@ -32,3 +32,19 @@ def with_intervals(rows: list, positive: str) -> dict:
         "recall": wilson(tp, tp + fn),
         "f1": bootstrap_f1(rows, positive) if rows else None,
     }}
+
+
+def cluster_intervals(rows: list, positive, rounds: int = 1000) -> dict:
+    """For rows that come in groups (claims from one response), which are not
+    independent: resample whole groups, or the intervals would be too narrow."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["cluster"], []).append(row)
+    groups, rng = list(groups.values()), random.Random(42)
+    samples = [compute([r for g in rng.choices(groups, k=len(groups)) for r in g], positive)
+               for _ in range(rounds)] if groups else []
+    intervals = {}
+    for name in ("accuracy", "precision", "recall", "f1"):
+        values = sorted(s[name] for s in samples if s[name] is not None)
+        intervals[name] = [values[int(len(values) * 0.025)], values[int(len(values) * 0.975)]] if values else None
+    return {**compute(rows, positive), "ci95": intervals}

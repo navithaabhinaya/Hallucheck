@@ -1,40 +1,22 @@
 """
-CLI entry point for HalluCheck.
+Command line for HalluCheck.
 
-Usage:
-    python cli.py --spec spec.txt --code generated.py
-    python cli.py --spec spec.txt --code generated.py --test-cases tests.json
-    python cli.py --spec spec.txt --code generated.py --json
+    hallucheck --spec spec.txt --code generated.py [--test-cases tests.json]
+    hallucheck claims --text answer.md [--source report.pdf]
+    hallucheck citations --text answer.md
+    hallucheck doctor          what is set up, and how to fix what is not
+    hallucheck build-sandbox   build the container image that runs test cases
 
-This is the single command a user (or a CI pipeline, or an interviewer
-watching a demo) runs to get a full HalluCheck report on a (spec, code)
-pair -- wraps agents.orchestrator.run_pipeline() with real file I/O,
-argument parsing, and both human-readable and machine-readable output.
+Inside a clone, `python cli.py` works the same way.
 
-Design decisions worth explaining if asked:
-
-- Test cases are OPTIONAL and loaded from a separate JSON file, not
-  embedded in the spec or code files. This keeps the CLI's core inputs
-  (spec, code) minimal and matches how a real user would actually have
-  these artifacts -- a spec and generated code are natural, single-purpose
-  files; test cases are a separate concern that not every check-run will
-  have available, and forcing users to always provide them would make the
-  simple case (no tests, LLM-judge fallback for spec-deviation) needlessly
-  complicated to invoke.
-
-- --json output mode exists specifically so this CLI is usable inside
-  CI: a shell script or GitHub Actions step can parse machine-readable
-  output to decide pass/fail, rather than needing to scrape human-readable
-  text. This is the same output the eventual CI regression gate will
-  consume.
-
-- Exit codes: 1 = a problem was found (fabricated API, scope creep, spec
-  deviation or syntax error), 2 = the tool could not do its job (a checker
-  errored, or bad input files), 0 = neither. A problem wins over an error,
-  because it is true whatever the broken checker would have said.
-  Unverified results alone exit 0, but their number is printed -- this
-  lets a CI step do `python cli.py ... || exit 1` style gating without
-  needing to parse output at all for the simple pass/fail case.
+- Exit codes: 1 = a problem was found, 2 = the tool could not do its job (a
+  checker errored, or bad input files), 0 = neither. A problem wins over an
+  error, because it is true whatever the broken checker would have said.
+  Unverified results alone exit 0, but their number is printed. This lets a CI
+  step gate on the exit code without parsing any output.
+- Test cases are optional and live in their own file: a spec and generated
+  code are natural inputs, while test cases are not always available.
+- --json prints every finding in the format the API uses.
 """
 
 import argparse
@@ -42,135 +24,162 @@ import json
 import sys
 from pathlib import Path
 
-from agents.orchestrator import run_pipeline, print_report
-from agents.spec_deviation_checker import TestCase
+from services import findings as fmt
 
 
-def load_test_cases(path: str) -> list:
+def fail(message: str):
+    print(f"Error: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def read_text(path: str, what: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        fail(f"could not read the {what} file {path}: {e}")
+
+
+def parse_test_cases(raw) -> list:
     """
-    Load test cases from a JSON file, expected shape:
-    [
-        {"function_name": "is_palindrome", "args": ["racecar"], "kwargs": {}, "expected_output": true},
-        ...
-    ]
+    Expected shape:
+    [{"function_name": "is_palindrome", "args": ["racecar"], "kwargs": {}, "expected_output": true}, ...]
     """
-    with open(path) as f:
-        raw = json.load(f)
+    from agents.spec_deviation_checker import TestCase
 
     return [
         TestCase(
             function_name=tc["function_name"],
             args=tuple(tc.get("args", [])),
-            kwargs=tc.get("kwargs", {}),
+            kwargs=dict(tc.get("kwargs", {})),
             expected_output=tc["expected_output"],
         )
         for tc in raw
     ]
 
 
-def state_to_json(state: dict) -> dict:
-    """
-    Convert the pipeline's final state (dataclasses and enums) into a
-    plain JSON-serializable dict, for --json output / CI consumption.
-    """
-    def result_to_dict(r):
-        d = vars(r).copy()
-        # Verdict fields may be enums (fabricated_api_checker) or plain
-        # strings (scope_creep_checker, spec_deviation_checker) -- handle both.
-        if "verdict" in d and hasattr(d["verdict"], "value"):
-            d["verdict"] = d["verdict"].value
-        return d
-
-    return {
-        "exit_code": exit_code(state),
-        "unverified_count": count_unverified(state),
-        "syntax_error": state.get("syntax_error"),
-        "spec_parse_error": state.get("spec_parse_error"),
-        "criteria_count": len(state["parsed_spec"].criteria) if state.get("parsed_spec") else 0,
-        "functions_found": len(state["code_analysis"].functions) if state.get("code_analysis") else 0,
-        "fabricated_api_check": {
-            "error": state.get("fabricated_api_error"),
-            "imports": [result_to_dict(r) for r in (state.get("import_results") or [])],
-            "calls": [result_to_dict(r) for r in (state.get("call_results") or [])],
-        },
-        "scope_creep_check": {
-            "error": state.get("scope_creep_error"),
-            "results": [result_to_dict(r) for r in (state.get("scope_results") or [])],
-        },
-        "spec_deviation_check": {
-            "error": state.get("spec_deviation_error"),
-            "results": [result_to_dict(r) for r in (state.get("deviation_results") or [])],
-        },
-    }
+def finish(state: dict, findings: list, as_json: bool, report) -> None:
+    errors = fmt.errors(state)
+    code = fmt.exit_code(findings, errors)
+    unverified = sum(f.verdict == "unverified" for f in findings)
+    if as_json:
+        print(json.dumps({
+            "exit_code": code, "unverified_count": unverified, "syntax_error": state.get("syntax_error"),
+            "findings": fmt.to_dicts(findings), "errors": errors, "notes": fmt.notes(state),
+        }, indent=2))
+    else:
+        report()
+        print(f"Unverified results: {unverified}")
+    sys.exit(code)
 
 
-def _verdicts(state: dict) -> list:
-    results = [r for key in ("import_results", "call_results", "scope_results", "deviation_results")
-               for r in (state.get(key) or [])]
-    return [getattr(r.verdict, "value", r.verdict) for r in results if not getattr(r, "out_of_scope", False)]
-
-
-def has_problems(state: dict) -> bool:
-    """
-    True if any check found a genuine problem. UNVERIFIED/UNCERTAIN are
-    deliberately NOT problems -- they mean "couldn't determine," not
-    "found something wrong."
-    """
-    return bool(state.get("syntax_error")) or not {"fabricated", "scope_creep", "fail"}.isdisjoint(_verdicts(state))
-
-
-def count_unverified(state: dict) -> int:
-    return sum(v in ("unverified", "uncertain") for v in _verdicts(state))
-
-
-def exit_code(state: dict) -> int:
-    """1 if any check found a problem, else 2 if a checker could not run, else 0."""
-    if has_problems(state):
-        return 1
-    errors = ("spec_parse_error", "fabricated_api_error", "scope_creep_error", "spec_deviation_error")
-    return 2 if any(state.get(e) for e in errors) else 0
-
-
-def main():
+def code_command(argv: list) -> None:
     parser = argparse.ArgumentParser(
-        description="HalluCheck: catch AI code hallucinations before they ship."
-    )
-    parser.add_argument("--spec", required=True, help="Path to a plain-English spec text file")
-    parser.add_argument("--code", required=True, help="Path to the AI-generated Python code file")
-    parser.add_argument("--test-cases", help="Optional path to a JSON file of test cases")
-    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON instead of a human-readable report")
+        prog="hallucheck", description="Check AI-generated Python code against its spec.",
+        epilog="Other commands: claims, citations, doctor, build-sandbox. Add --help to any of them.")
+    parser.add_argument("--spec", required=True, help="plain-English spec (text file)")
+    parser.add_argument("--code", required=True, help="AI-generated Python file")
+    parser.add_argument("--test-cases", help="JSON file of test cases, run in the sandbox")
+    parser.add_argument("--checks", default="fabricated_api,scope_creep,spec_deviation",
+                        help="comma-separated checks to run (default: all). fabricated_api needs no API key")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
 
-    args = parser.parse_args()
+    from agents.orchestrator import print_report, run_pipeline
 
-    spec_path = Path(args.spec)
-    code_path = Path(args.code)
+    spec, code = read_text(args.spec, "spec"), read_text(args.code, "code")
+    test_cases = None
+    if args.test_cases:
+        try:
+            test_cases = parse_test_cases(json.loads(read_text(args.test_cases, "test case")))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            fail(f"could not read test cases from {args.test_cases}: {e!r}")
+    try:
+        state = run_pipeline(spec, code, test_cases, [c.strip() for c in args.checks.split(",")])
+    except ValueError as e:
+        fail(str(e))
+    finish(state, fmt.from_code(state), args.json, lambda: print_report(state))
 
-    if not spec_path.exists():
-        print(f"Error: spec file not found: {spec_path}", file=sys.stderr)
-        sys.exit(2)
-    if not code_path.exists():
-        print(f"Error: code file not found: {code_path}", file=sys.stderr)
-        sys.exit(2)
 
-    spec_text = spec_path.read_text()
-    code_text = code_path.read_text()
+def document_command(name: str, argv: list) -> None:
+    parser = argparse.ArgumentParser(prog=f"hallucheck {name}")
+    parser.add_argument("--text", required=True, help="the AI-written text (text or Markdown file)")
+    if name == "claims":
+        parser.add_argument("--source", help="source document: PDF, DOCX, TXT or MD. Without one, "
+                                             "every claim is unverified")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+    text = read_text(args.text, "text")
+
+    if name == "claims":
+        from documents.extract import DocumentError, extract
+        from documents.pipeline import check_claims
+
+        source = None
+        if args.source:
+            try:
+                source = extract(args.source, Path(args.source).read_bytes())
+            except (OSError, DocumentError) as e:
+                fail(f"could not use the source document: {e}")
+        state = check_claims(text, source)
+        findings = fmt.from_claims(state)
+    else:
+        from documents.citations import check_citations
+
+        state = check_citations(text)
+        findings = fmt.from_citations(state)
+
+    def report():
+        for f in findings:
+            page = f" (page {f.location.page})" if f.location.page else ""
+            print(f"[{f.verdict.upper()}] {f.target}\n    {f.reason}")
+            if f.evidence:
+                print(f"    Evidence{page}: {f.evidence[:300]}")
+        for error in fmt.errors(state):
+            print(f"ERROR in {error['check']}: {error['message']}")
+        for note in fmt.notes(state):
+            print(f"Note: {note}")
+
+    finish(state, findings, args.json, report)
+
+
+def doctor_command() -> None:
+    from services.health import problems, report
+
+    print(report())
+    sys.exit(2 if problems() else 0)
+
+
+def build_sandbox_command() -> None:
+    import subprocess
+
+    from sandbox import client
 
     try:
-        test_cases = load_test_cases(args.test_cases) if args.test_cases else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        print(f"Error: could not read test cases from {args.test_cases}: {e!r}", file=sys.stderr)
-        sys.exit(2)
+        client.build()
+    except (client.SandboxUnavailable, subprocess.CalledProcessError) as e:
+        fail(f"the sandbox image was not built: {e}")
+    print("The sandbox image is ready.")
 
-    state = run_pipeline(spec_text, code_text, test_cases=test_cases)
 
-    if args.json:
-        print(json.dumps(state_to_json(state), indent=2))
+def main() -> None:
+    command, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+    if command in ("claims", "citations"):
+        document_command(command, rest)
+    elif command == "doctor":
+        doctor_command()
+    elif command == "build-sandbox":
+        build_sandbox_command()
     else:
-        print_report(state)
-        print(f"Unverified results: {count_unverified(state)}")
+        code_command(sys.argv[1:])
 
-    sys.exit(exit_code(state))
+
+def run() -> None:
+    """Entry point. A crash is a tool error (2), never "problem found" (1)."""
+    try:
+        main()
+    except Exception as e:
+        fail(f"HalluCheck crashed, so nothing was decided about your input: {e!r}")
 
 
 if __name__ == "__main__":
-    main()
+    run()

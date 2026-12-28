@@ -154,7 +154,7 @@ def run_llm_judge(
             "raw_spec": raw_spec,
             "function_code": function_source,
             "context": context or "(none)",
-        }, task="spec_deviation_checker")
+        }, task="spec_deviation_checker", max_tokens=300)
     except LLMError as e:
         return DeviationCheckResult(function_name, "uncertain", "llm_judge",
                                     f"Not judged: {e}", error=str(e))

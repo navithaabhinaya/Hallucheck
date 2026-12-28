@@ -74,10 +74,10 @@ def main() -> None:
         name, code = row["function_name"], row["code"]
         source = _extract_function_source(code, name)
         start = time.time()
-        with use_run(RunContext(use_cache=False)):
+        with use_run(RunContext(use_cache=False)) as run:
             result = run_llm_judge(name, source, row["spec"], _used_code(code, name, source))
-        if result.error:
-            print(f"Stopped at {row['id']}: {result.error}\nRun again to continue.")
+        if run.llm_down:
+            print(f"Stopped at {row['id']}: {run.llm_down}\nRun again to continue.")
             break
         with path.open("a") as f:
             f.write(json.dumps({"id": row["id"], "expected": row["expected"], "verdict": result.verdict,

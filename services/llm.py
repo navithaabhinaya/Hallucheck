@@ -43,7 +43,7 @@ def missing_setup() -> str | None:
     return None
 
 
-def _chat_model():
+def _chat_model(max_tokens: int = 900):
     # Imported here so that using one provider does not need the others.
     if config.LLM_PROVIDER == "groq":
         from langchain_groq import ChatGroq
@@ -53,15 +53,15 @@ def _chat_model():
     if config.LLM_PROVIDER == "ollama":
         from langchain_ollama import ChatOllama
         return ChatOllama(model=config.MODEL_NAME, base_url=config.OLLAMA_URL, temperature=0, format="json",
-                          reasoning=False, num_ctx=config.OLLAMA_CONTEXT, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
+                          reasoning=False, num_ctx=config.OLLAMA_CONTEXT, num_predict=max_tokens, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
     from langchain_google_genai import ChatGoogleGenerativeAI
     return ChatGoogleGenerativeAI(model=config.MODEL_NAME, google_api_key=config.GEMINI_API_KEY, temperature=0,
                                   max_retries=0, timeout=config.LLM_TIMEOUT_SECONDS)
 
 
-def _send(messages: list, task: str):
+def _send(messages: list, task: str, max_tokens: int = 900):
     """One request. Tests replace this function; `task` tells them which reply to give."""
-    return _chat_model().invoke(messages).content
+    return _chat_model(max_tokens).invoke(messages).content
 
 
 def _is_temporary(error: Exception) -> bool:
@@ -100,8 +100,14 @@ def _parse_json(text: str) -> dict:
     return parsed
 
 
-def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str) -> dict:
-    """Send a prompt and return the JSON object it answers with, or raise LLMError."""
+def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens: int = 900) -> dict:
+    """
+    Send a prompt and return the JSON object it answers with, or raise LLMError.
+
+    max_tokens only applies to Ollama, where a small model can otherwise ramble
+    for many minutes. Hosted models have their own limits, and may count hidden
+    reasoning towards a cap.
+    """
     run = current_run()
     if run and run.llm_down:
         raise LLMUnavailable(run.llm_down)
@@ -115,7 +121,7 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str) -> dict:
         return cached
 
     try:
-        content = _send_with_retries(messages, task, run)
+        content = _send_with_retries(messages, task, run, max_tokens)
     except LLMUnavailable as e:
         if run:
             run.llm_down = str(e)
@@ -126,7 +132,7 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str) -> dict:
     return answer
 
 
-def _send_with_retries(messages, task, run):
+def _send_with_retries(messages, task, run, max_tokens):
     problem = missing_setup()
     if problem:
         raise LLMUnavailable(problem)
@@ -134,7 +140,7 @@ def _send_with_retries(messages, task, run):
         if run:
             run.count_llm_call(current_step())
         try:
-            return _send(messages, task)
+            return _send(messages, task, max_tokens)
         except Exception as e:
             if delay is None or not _is_temporary(e):
                 raise LLMUnavailable(f"{config.LLM_PROVIDER} request failed: {str(e)[:300] or type(e).__name__}") from e

@@ -51,7 +51,7 @@ def llm(monkeypatch):
         def __init__(self):
             self.replies, self.calls, self.prompts = {}, [], []
 
-        def send(self, messages, task):
+        def send(self, messages, task, max_tokens=None):
             prompt = "\n".join(m.content for m in messages)
             self.calls.append(task)
             self.prompts.append(prompt)

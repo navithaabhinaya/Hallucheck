@@ -20,7 +20,7 @@ scorers:
    not just silently ignore the extra unexpected entry.
 
 Costs 1 LLM call per case without test cases, and none for the others:
-    python -m eval.scorer_spec_deviation [--mlflow]
+    python -m eval.scorer_spec_deviation [--save] [--mlflow]
 """
 
 import sys
@@ -31,10 +31,20 @@ from config import MODEL_NAME
 from agents.code_analyzer import analyze_code
 from agents.spec_deviation_checker import check_spec_deviation
 from eval.golden_set_spec_deviation import GOLDEN_SET
-from eval.metrics import for_mlflow, print_results, summarise
+from eval.progress import QuotaReached
+from services.runtime import RunContext, use_run
+from eval.metrics import for_mlflow, scorer_main, summarise
 
 
-def run_scorer(core_only: bool = False) -> dict:
+def _judge(case: dict, functions: list) -> dict:
+    with use_run(RunContext(use_cache=False)) as run:
+        results = check_spec_deviation(case["spec"], functions, case["code"], case["test_cases"])
+    if run.llm_down:
+        raise QuotaReached(run.llm_down)
+    return {r.function_name: [r.verdict, r.method] for r in results}
+
+
+def run_scorer(core_only: bool = False, progress=None) -> dict:
     """core_only keeps to the few cases that fit a free-tier Gemini quota."""
     cases = [c for c in GOLDEN_SET if c.get("core") or not core_only]
     rows = []
@@ -51,9 +61,9 @@ def run_scorer(core_only: bool = False) -> dict:
             add("syntax", "syntax_error", "parsed" if analysis.syntax_valid else "syntax_error")
             continue
 
-        results = {r.function_name: r for r in check_spec_deviation(
-            case["spec"], analysis.functions, case["code"], case["test_cases"]
-        )}
+        inputs = [case["spec"], case["code"], case["test_cases"]]
+        results = (progress.get_or_run(inputs, lambda: _judge(case, analysis.functions)) if progress
+                   else _judge(case, analysis.functions))
 
         # Scoping boundary check: only the expected functions may be judged.
         unexpected = set(results) - set(case["expected_verdicts"])
@@ -61,10 +71,10 @@ def run_scorer(core_only: bool = False) -> dict:
             scoping_violations.append({"case": case["id"], "unexpected_functions": sorted(unexpected)})
 
         for name, expected in case["expected_verdicts"].items():
-            result = results.get(name)
-            if result:
-                method_counts[result.method] += 1
-            add(name, expected, result.verdict if result else "MISSING")
+            verdict, method = results.get(name, ("MISSING", None))
+            if method:
+                method_counts[method] += 1
+            add(name, expected, verdict)
 
     return {
         **summarise(rows, positive="fail", cases=len(cases)),
@@ -85,10 +95,7 @@ def log_to_mlflow(results: dict) -> None:
 
 
 if __name__ == "__main__":
-    results = run_scorer()
-    print_results("Spec deviation check", results)
+    results = scorer_main("spec_deviation", "Spec deviation check", run_scorer, log_to_mlflow, uses_llm=True)
     print(f"  Method breakdown: {results['method_counts']}")
     for v in results["scoping_violations"]:
         print(f"  SCOPING VIOLATION [{v['case']}] unexpected: {v['unexpected_functions']}")
-    if "--mlflow" in sys.argv:
-        log_to_mlflow(results)

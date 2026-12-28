@@ -60,6 +60,7 @@ class CodeAnalysis:
     calls: List[CallInfo] = field(default_factory=list)
     syntax_valid: bool = True
     syntax_error: str | None = None
+    syntax_error_line: int | None = None
 
 
 def analyze_code(code_str: str) -> CodeAnalysis:
@@ -73,7 +74,8 @@ def analyze_code(code_str: str) -> CodeAnalysis:
     try:
         tree = ast.parse(code_str)
     except SyntaxError as e:
-        return CodeAnalysis(syntax_valid=False, syntax_error=f"{e.msg} (line {e.lineno})")
+        return CodeAnalysis(syntax_valid=False, syntax_error=f"{e.msg} (line {e.lineno})",
+                            syntax_error_line=e.lineno)
     except ValueError as e:  # e.g. null bytes, on some Python versions
         return CodeAnalysis(syntax_valid=False, syntax_error=str(e))
 

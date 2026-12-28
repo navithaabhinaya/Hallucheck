@@ -18,7 +18,7 @@ drops when legitimate helpers are flagged, which is what would make the check
 useless in practice; recall drops when real scope creep is missed.
 
 Costs 2 Gemini calls per case:
-    python -m eval.scorer_scope_creep [--mlflow]
+    python -m eval.scorer_scope_creep [--save] [--mlflow]
 """
 
 import sys
@@ -30,10 +30,24 @@ from agents.spec_parser import parse_spec
 from agents.code_analyzer import analyze_code
 from agents.scope_creep_checker import check_scope_creep
 from eval.golden_set_scope_creep import GOLDEN_SET
-from eval.metrics import for_mlflow, print_results, summarise
+from eval.progress import QuotaReached
+from services.llm import LLMBadOutput, LLMUnavailable
+from services.runtime import RunContext, use_run
+from eval.metrics import for_mlflow, scorer_main, summarise
 
 
-def run_scorer(core_only: bool = False) -> dict:
+def _judge(case: dict, functions: list) -> dict:
+    try:
+        with use_run(RunContext(use_cache=False)):
+            results = check_scope_creep(parse_spec(case["spec"]), functions)
+    except LLMUnavailable as e:
+        raise QuotaReached(str(e)) from e
+    except LLMBadOutput:  # a real outcome of this model, so it is scored
+        return {f.qualname: "uncertain" for f in functions}
+    return {r.function_name: r.verdict for r in results}
+
+
+def run_scorer(core_only: bool = False, progress=None) -> dict:
     """core_only keeps to the few cases that fit a free-tier Gemini quota."""
     cases = [c for c in GOLDEN_SET if c.get("core") or not core_only]
     rows = []
@@ -48,8 +62,9 @@ def run_scorer(core_only: bool = False) -> dict:
             add("syntax", "syntax_error", "parsed" if analysis.syntax_valid else "syntax_error")
             continue
 
-        results = check_scope_creep(parse_spec(case["spec"]), analysis.functions)
-        actual = {r.function_name: r.verdict for r in results}
+        inputs = [case["spec"], case["code"]]
+        actual = (progress.get_or_run(inputs, lambda: _judge(case, analysis.functions)) if progress
+                  else _judge(case, analysis.functions))
         for name, expected in case["expected_verdicts"].items():
             add(name, expected, actual.get(name, "MISSING"))
 
@@ -68,7 +83,4 @@ def log_to_mlflow(results: dict) -> None:
 
 
 if __name__ == "__main__":
-    results = run_scorer()
-    print_results("Scope creep check", results)
-    if "--mlflow" in sys.argv:
-        log_to_mlflow(results)
+    scorer_main("scope_creep", "Scope creep check", run_scorer, log_to_mlflow, uses_llm=True)

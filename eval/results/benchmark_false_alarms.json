@@ -1,0 +1,20 @@
+{
+  "check": "fabricated_api",
+  "samples": {
+    "humanevalpack": 164,
+    "code_benchmark": 100
+  },
+  "samples_total": 264,
+  "samples_using_a_library": 44,
+  "unparsed": [],
+  "verdicts": {
+    "real": 103
+  },
+  "samples_flagged": 0,
+  "flagged_rate_ci95": [
+    0.0,
+    0.014342805598532862
+  ],
+  "alarms": [],
+  "date": "2026-12-28"
+}

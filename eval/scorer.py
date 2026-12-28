@@ -10,7 +10,7 @@ accuracy counts exact matches, while precision, recall and F1 treat
 "fabricated" as the positive class: missing a real fabrication (recall) and
 crying wolf on valid code (precision) are the two errors that matter.
 
-    python -m eval.scorer [--mlflow]
+    python -m eval.scorer [--save] [--mlflow]
 """
 
 import sys
@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from agents.code_analyzer import analyze_code
 from agents.fabricated_api_checker import check_fabricated_apis
 from eval.golden_set_fabricated_api import GOLDEN_SET
-from eval.metrics import for_mlflow, print_results, summarise
+from eval.metrics import for_mlflow, scorer_main, summarise
 
 
 def run_scorer() -> dict:
@@ -60,7 +60,4 @@ def log_to_mlflow(results: dict) -> None:
 
 
 if __name__ == "__main__":
-    results = run_scorer()
-    print_results("Fabricated API check", results)
-    if "--mlflow" in sys.argv:
-        log_to_mlflow(results)
+    scorer_main("fabricated_api", "Fabricated API check", run_scorer, log_to_mlflow, uses_llm=False)

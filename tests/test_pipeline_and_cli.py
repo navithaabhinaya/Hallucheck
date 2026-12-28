@@ -107,6 +107,7 @@ def test_json_output_carries_the_same_facts(clean, run_cli):
     report = json.loads(out)
     assert code == report["exit_code"] == 1
     assert report["syntax_error"]
+    assert [f["check"] for f in report["findings"]] == ["syntax"]
 
 
 def test_bad_test_case_file_is_a_tool_error(clean, run_cli, tmp_path):

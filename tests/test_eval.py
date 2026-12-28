@@ -69,3 +69,31 @@ def test_scope_scorer_accepts_bare_method_names(llm, monkeypatch):
         {"results": [{"function_name": n, "verdict": "in_scope", "justification": ""} for n in names]}))
     assert scorer_scope_creep.run_scorer()["accuracy"] == 1
     assert re.search(r"- Stack\.push\(self, x\)", llm.prompts[-1])
+
+
+def test_a_stopped_eval_resumes_without_repeating_finished_cases(llm, monkeypatch, tmp_path):
+    from eval import progress
+    monkeypatch.setattr(progress, "FOLDER", tmp_path)
+    cases = [c for c in scorer_scope_creep.GOLDEN_SET if "code" in c][:2]
+    monkeypatch.setattr(scorer_scope_creep, "GOLDEN_SET", cases)
+    llm.replies["spec_parser"] = CRITERIA
+    answers = iter(['{"results": []}', RuntimeError("quota used up"), '{"results": []}'])
+    llm.replies["scope_creep_checker"] = lambda prompt: next(answers)
+
+    with pytest.raises(progress.QuotaReached):
+        scorer_scope_creep.run_scorer(progress=progress.Progress("s"))
+    assert scorer_scope_creep.run_scorer(progress=progress.Progress("s"))["cases"] == 2
+    assert llm.calls.count("scope_creep_checker") == 3
+
+
+@pytest.mark.parametrize("module", ["golden_set_claims", "golden_set_citations"])
+def test_document_sets_have_20_labels_and_a_held_out_split(module):
+    import importlib
+    cases = importlib.import_module(f"eval.{module}").GOLDEN_SET
+    labels = {s: sum(len(c.get("claims", [1])) for c in cases if c["split"] == s) for s in ("dev", "held_out")}
+    assert sum(labels.values()) >= 20 and labels["held_out"] >= 10
+
+
+def test_a_set_of_verdicts_can_be_positive():
+    m = compute([row("contradicted", "unsupported"), row("supported", "supported")], {"contradicted", "unsupported"})
+    assert (m["precision"], m["recall"], m["accuracy"]) == (1, 1, 0.5)
