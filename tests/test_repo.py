@@ -18,6 +18,14 @@ def test_docs_match_the_measured_results():
     assert done.returncode == 0, done.stderr
 
 
+def test_shown_scores_come_from_result_files_only_never_from_mlflow():
+    """MLflow is a private log. A made-up run in it must not reach the app or the report."""
+    code = "import sys, api.main, eval.report; sys.exit('mlflow' in sys.modules or 'eval.tracker' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], cwd=ROOT).returncode == 0
+    shown = [ROOT / "README.md", ROOT / "docs" / "evaluation.md", *(ROOT / "eval" / "results").glob("*.json")]
+    assert [p.name for p in shown if "v1_test" in p.read_text()] == []
+
+
 def test_links_in_the_docs_lead_somewhere():
     for page in [ROOT / "README.md", ROOT / "CHANGELOG.md", *(ROOT / "docs").glob("*.md")]:
         for target in re.findall(r"\]\((?!https?:|#)([^)#]+)", page.read_text()):

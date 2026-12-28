@@ -10,9 +10,11 @@ The one place that talks to an LLM: Gemini (default), Groq or Ollama.
 
 import hashlib
 import json
+import re
 import time
 import warnings
 
+import requests
 from langchain_core.prompts import ChatPromptTemplate
 
 import config
@@ -44,7 +46,49 @@ def tuple_schema(items: list) -> dict:
     return {"type": "array", "prefixItems": items, "minItems": len(items), "maxItems": len(items)}
 
 
-TEXT = {"type": "string"}
+TEXT = {"type": "string", "minLength": 1}
+TEXT_OR_BLANK = {"type": "string"}
+
+
+def problem_with(answer, schema: dict, name: str = "the answer") -> str | None:
+    """
+    Why an answer cannot be used, or None. Only Ollama enforces the schema, so
+    every answer is checked here, whoever gave it. A "const" may differ, because
+    models write `add(a, b)` for `add`; the checkers match those names themselves.
+    """
+    if schema.get("type") == "object":
+        if not isinstance(answer, dict):
+            return f"{name} is not an object"
+        for key, part in schema["properties"].items():
+            if key not in answer:
+                return f"'{key}' is missing"
+            if problem := problem_with(answer[key], part, f"'{key}'"):
+                return problem
+    elif schema.get("type") == "array":
+        if not isinstance(answer, list):
+            return f"{name} is not a list"
+        if len(answer) < schema.get("minItems", 0):
+            return f"{name} has {len(answer)} of at least {schema['minItems']} entries"
+        parts = schema.get("prefixItems") or [schema["items"]]
+        for i, entry in enumerate(answer):
+            if problem := problem_with(entry, parts[min(i, len(parts) - 1)], f"an entry of {name}"):
+                return problem
+    elif "enum" in schema:
+        if answer not in schema["enum"]:
+            return f"{name} is {str(answer)[:40]!r}, not one of {', '.join(schema['enum'])}"
+    elif isinstance(answer, bool) or not isinstance(answer, (str, int)):
+        return f"{name} is not text"
+    elif schema != TEXT_OR_BLANK and not str(answer).strip():
+        return f"{name} is blank"
+    return None
+
+
+def entries(answer: dict, name: str) -> list:
+    """The list of results in an answer. Each entry still has to be checked."""
+    found = answer.get(name)
+    if not isinstance(found, list) or not found:
+        raise LLMBadOutput(f"The model's answer has no '{name}' list")
+    return found
 
 
 def missing_setup() -> str | None:
@@ -81,6 +125,18 @@ def _send(messages: list, task: str, max_tokens: int = 900, schema: dict | None 
     return _chat_model(max_tokens, schema).invoke(messages).content
 
 
+def exact_model() -> str:
+    """The model as named beside a published score. A local tag such as qwen3:4b
+    can point to other weights later, so its digest is part of the name."""
+    name = f"{config.LLM_PROVIDER}/{config.MODEL_NAME}"
+    if config.LLM_PROVIDER != "ollama":
+        return name
+    models = requests.get(f"{config.OLLAMA_URL}/api/tags", timeout=5).json()["models"]
+    found = next(m for m in models if m["name"].removesuffix(":latest") == config.MODEL_NAME.removesuffix(":latest"))
+    details = found["details"]
+    return f"{name} ({details['parameter_size']}, {details['quantization_level']}, digest {found['digest'][:12]})"
+
+
 def _is_temporary(error: Exception) -> bool:
     seen = error
     while seen is not None:
@@ -100,14 +156,18 @@ def _extract_text(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(b if isinstance(b, str) else b.get("text", "") for b in content if isinstance(b, (str, dict)))
+        return "".join(b if isinstance(b, str) else b.get("text") or "" for b in content if isinstance(b, (str, dict)))
     raise LLMBadOutput(f"Unexpected response type {type(content).__name__}")
 
 
 def _parse_json(text: str) -> dict:
     cleaned = text.strip()
-    if cleaned.startswith("```"):  # some models add fences whatever they are told
-        cleaned = cleaned.split("```")[1].removeprefix("json").strip()
+    # Some models add a code fence whatever they are told. That is harmless, but
+    # any other text could change what the answer means, so it is not cut away.
+    if fenced := re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", cleaned, re.DOTALL):
+        cleaned = fenced.group(1)
+    if not cleaned:
+        raise LLMBadOutput("The model returned an empty answer")
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as e:
@@ -127,6 +187,8 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens:
 
     schema is a JSON schema that Ollama enforces while it writes. Without it, a
     small model given JSON input tends to copy it back instead of answering.
+    The caller must still check the answer with problem_with(). An answer that
+    does not fit is returned but not cached, so that a retry can do better.
     """
     run = current_run()
     if run and run.llm_down:
@@ -147,7 +209,7 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens:
             run.llm_down = str(e)
         raise
     answer = _parse_json(_extract_text(content))
-    if use_cache:
+    if use_cache and not (schema and problem_with(answer, schema)):
         store.cache_put("llm", key, answer)
     return answer
 

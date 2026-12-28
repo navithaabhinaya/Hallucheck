@@ -22,12 +22,16 @@ function ScoreRow({ name, scores }: { name: string; scores: Scores }) {
   )
 }
 
+const judgedBy = ({ model, methods }: CheckEvaluation) =>
+  !model ? 'no model, lookups only'
+    : methods ? `${methods.test_execution} verdicts by test runs, ${methods.llm_judge} by ${model}` : `judged by ${model}`
+
 function CheckCard({ check }: { check: CheckEvaluation }) {
   return (
     <section className="panel stack">
       <div>
         <h2>{check.title}</h2>
-        <p className="muted small">{check.cases} cases, {check.total} labels · {check.model ?? 'no model used'} · measured {check.date}</p>
+        <p className="muted small">{check.cases} cases, {check.total} labels · {judgedBy(check)} · measured {check.date}</p>
       </div>
       <div className="table-wrap">
         <table>
@@ -59,7 +63,7 @@ function BenchmarkCard({ id, benchmark: b }: { id: string; benchmark: Benchmark 
     <section className="panel stack">
       <div>
         <h2>{BENCHMARKS[id] ?? id}</h2>
-        <p className="muted small">{sample} · {b.model ?? 'no model used'} · measured {b.date}</p>
+        <p className="muted small">{sample} · {b.model ?? 'no model, lookups only'} · measured {b.date}</p>
       </div>
       {b.samples_flagged !== undefined
         ? <p>{b.samples_flagged} samples were wrongly flagged as using a fabricated API.</p>

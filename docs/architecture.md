@@ -49,6 +49,9 @@ source. Code then looks for that quote in the source, and for the claim's
 numbers, dates and names in the passages. A verdict without a real quote
 becomes "unverified".
 
+**The model's answer is checked against a schema** before it is used or cached.
+Broken, partial or empty answers become "unverified", with the reason.
+
 **A failure is never a verdict.** A timeout, a rate limit or a missing key gives
 "unverified". One failing checker gives a "partial" run with the other results.
 

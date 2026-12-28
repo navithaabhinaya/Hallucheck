@@ -8,21 +8,23 @@ in `eval/results/`. Nothing is typed by hand.
 | Check | Sample | Precision (95% CI) | Recall (95% CI) | F1 (95% CI) | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- |
 
-The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code.
+The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code. No model is involved.
 
 **Our own cases, held-out part.** Small and self-made, so read them as a regression test, not as accuracy in the wild.
 
 | Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
-| Claims check | 8 | 14 | n/a | 0.0% | 0.0% | `ollama/qwen3:4b` | 2026-12-28 |
-| Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+| Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
+| Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
+
+**Not measured: Gemini (`gemini-3.6-flash`) and Groq (`openai/gpt-oss-20b`) and Ollama (`qwen3:4b`).** Gemini is the default provider, so the scores here do not describe the default setup.
 
 ## How to read this
 
-- **The model matters.** The LLM scores belong to the model named beside them:
-  a small one (4 billion parameters, 4-bit) that runs on a laptop. The default
-  model, Gemini, was not scored, because no API key was available. Its scores may differ in either direction.
+- **A score belongs to the model named beside it.** Another model can do better
+  or worse. **Not measured: Gemini (`gemini-3.6-flash`) and Groq (`openai/gpt-oss-20b`) and Ollama (`qwen3:4b`).** Gemini is the default provider, so the scores here do not describe the default setup.
+- **One version.** All model scores are for prompt version v3, which also covers
+  how answers are read. Scores of older versions are left out, not mixed in.
 - **The public datasets are public.** The model may have seen them in training,
   which would make these scores too good.
 - **They were only used for scoring.** No prompt or rule was changed because of
@@ -34,7 +36,7 @@ The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of
 
 ## Fabricated APIs: false alarms on correct code
 
-The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code. The samples are the
+The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code. No model is involved. The samples are the
 164 correct Python solutions in HumanEvalPack and the 100 correct functions of the code
 benchmark. No fitting public dataset of labelled fabricated calls was found, so
 detection is only measured on our own cases.
@@ -48,38 +50,16 @@ libraries, and citation labels against Crossref and arXiv
 
 ### Fabricated API check
 
-35 cases, 76 labels. No model used, 2026-12-28. Positive: fabricated.
+35 cases, 76 labels. Judged by: no model, lookups only, 2026-12-28. Positive: fabricated.
 
 | Split | Labels | Accuracy | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- |
 | Held out | 28 | 100.0% | 100.0% | 100.0% | 100.0% |
 | Development | 48 | 100.0% | 100.0% | 100.0% | 100.0% |
 
-### Claims check
-
-8 cases, 28 labels. Model `ollama/qwen3:4b`, prompt version v2, 2026-12-28. Positive: contradicted, unsupported.
-
-| Split | Labels | Accuracy | Precision | Recall | F1 |
-| --- | --- | --- | --- | --- | --- |
-| Held out | 14 | 0.0% | n/a | 0.0% | 0.0% |
-| Development | 14 | 0.0% | n/a | 0.0% | 0.0% |
-
-Wrong development cases:
-
-| Case | Item | Truth | Verdict |
-| --- | --- | --- | --- |
-| case_01_bridge | The Marrow Bridge opened in June 1932. | supported | unverified |
-| case_01_bridge | Ada Lindqvist designed the bridge. | supported | unverified |
-| case_01_bridge | The bridge cost 2.1 million crowns. | contradicted | unverified |
-| case_01_bridge | The bridge was painted red in 1950. | unsupported | unverified |
-| case_02_product_plans | The free plan comes with 5 GB of storage. | supported | unverified |
-| case_02_product_plans | Larkbox Team costs $10 per user per month. | contradicted | unverified |
-
-14 held-out labels were wrong. They are not listed, so that nobody tunes on them.
-
 ### Citations check
 
-24 cases, 24 labels. No model used, 2026-12-28. Positive: mismatch, not found.
+24 cases, 24 labels. Judged by: no model, lookups only, 2026-12-28. Positive: mismatch, not found.
 
 | Split | Labels | Accuracy | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- |

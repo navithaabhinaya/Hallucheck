@@ -5,13 +5,15 @@ import re
 
 import pytest
 
+import config
+
 from eval import golden_set_fabricated_api, golden_set_scope_creep, golden_set_spec_deviation
 from eval import scorer_scope_creep, scorer_spec_deviation
 from eval.metrics import compute, for_mlflow, print_results, summarise
 
 SETS = [golden_set_fabricated_api.GOLDEN_SET, golden_set_scope_creep.GOLDEN_SET,
         golden_set_spec_deviation.GOLDEN_SET]
-CRITERIA = json.dumps({"criteria": []})
+CRITERIA = json.dumps({"criteria": [{"id": "c1", "description": "the function", "kind": "function"}]})
 
 
 @pytest.mark.parametrize("golden_set", SETS)
@@ -54,7 +56,7 @@ def test_deviation_scorer_spends_no_llm_calls_on_cases_with_tests(llm, monkeypat
 
 def test_core_runs_fit_the_free_quota(llm):
     llm.replies.update(spec_parser=CRITERIA, scope_creep_checker='{"results": []}',
-                       spec_deviation_checker='{"verdict": "pass", "reason": ""}')
+                       spec_deviation_checker='{"function_name": "f", "verdict": "pass", "reason": "ok"}')
     scorer_scope_creep.run_scorer(core_only=True)
     scorer_spec_deviation.run_scorer(core_only=True)
     assert len(llm.calls) <= 20
@@ -66,7 +68,7 @@ def test_scope_scorer_accepts_bare_method_names(llm, monkeypatch):
     monkeypatch.setattr(scorer_scope_creep, "GOLDEN_SET", [case])
     names = [n.split(".")[-1] for n in case["expected_verdicts"]]
     llm.replies.update(spec_parser=CRITERIA, scope_creep_checker=json.dumps(
-        {"results": [{"function_name": n, "verdict": "in_scope", "justification": ""} for n in names]}))
+        {"results": [{"function_name": n, "verdict": "in_scope", "justification": "asked"} for n in names]}))
     assert scorer_scope_creep.run_scorer()["accuracy"] == 1
     assert re.search(r"- Stack\.push\(self, x\)", llm.prompts[-1])
 
@@ -97,3 +99,40 @@ def test_document_sets_have_20_labels_and_a_held_out_split(module):
 def test_a_set_of_verdicts_can_be_positive():
     m = compute([row("contradicted", "unsupported"), row("supported", "supported")], {"contradicted", "unsupported"})
     assert (m["precision"], m["recall"], m["accuracy"]) == (1, 1, 0.5)
+
+
+def test_scores_of_an_older_version_are_never_shown(monkeypatch, tmp_path):
+    from eval import results_file
+
+    def result(version, model):
+        return {"prompt_version": version, "model": model}
+
+    monkeypatch.setattr(results_file, "PATH", tmp_path / "latest.json")
+    current = result(config.PROMPT_VERSION, "ollama/x")
+    (tmp_path / "latest.json").write_text(json.dumps(
+        {"old": result("v1", "ollama/x"), "new": current, "lookup": result(None, None)}))
+    (tmp_path / "benchmark_claims.json").write_text(json.dumps(result("v1", "ollama/x")))
+    (tmp_path / "benchmark_code.json").write_text(json.dumps(current))
+    assert set(results_file.load()) == {"new", "lookup"}
+    assert set(results_file.load_benchmarks()) == {"code"}
+
+
+def test_report_names_providers_without_scores():
+    from eval.report import not_measured
+
+    local = {"claims": {"model": "ollama/x"}, "citations": {"model": None}}
+    assert "Gemini (`gemini-" in not_measured(local, {}) and "default" in not_measured(local, {})
+    both = {**local, "scope_creep": {"model": "gemini/y"}}
+    assert "Gemini" not in not_measured(both, {}) and "Groq" in not_measured(both, {})
+
+
+def test_a_local_model_is_named_with_its_digest(monkeypatch):
+    import types
+    from services import llm as client
+
+    tags = {"models": [{"name": "qwen3:4b", "digest": "359d7dd4bcdab3d8",
+                        "details": {"parameter_size": "4.0B", "quantization_level": "Q4_K_M"}}]}
+    monkeypatch.setattr(config, "LLM_PROVIDER", "ollama")
+    monkeypatch.setattr(config, "MODEL_NAME", "qwen3:4b")
+    monkeypatch.setattr(client.requests, "get", lambda *a, **k: types.SimpleNamespace(json=lambda: tags))
+    assert client.exact_model() == "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)"

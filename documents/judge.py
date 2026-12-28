@@ -9,7 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 import config
 from documents.claims import Claim
 from documents.retrieve import Passage
-from services.llm import TEXT, LLMBadOutput, ask_json, object_schema, tuple_schema
+from services.llm import TEXT, TEXT_OR_BLANK, ask_json, entries, object_schema, problem_with, tuple_schema
 
 
 @dataclass
@@ -41,11 +41,15 @@ Respond ONLY with valid JSON, with one result for every claim id:
 ])
 
 
+VERDICTS = ["supported", "contradicted", "unsupported"]
+
+
+def _result_schema(number: int) -> dict:
+    return object_schema(id={"const": number}, verdict={"enum": VERDICTS}, quote=TEXT_OR_BLANK, reason=TEXT)
+
+
 def answer_schema(count: int) -> dict:
-    return object_schema(results=tuple_schema([
-        object_schema(id={"const": number}, verdict={"enum": ["supported", "contradicted", "unsupported"]},
-                      quote=TEXT, reason=TEXT)
-        for number in range(1, count + 1)]))
+    return object_schema(results=tuple_schema([_result_schema(n) for n in range(1, count + 1)]))
 
 
 def judge_claims(claims: List[Claim], passages: List[List[Passage]]) -> List[Judgment]:
@@ -61,19 +65,15 @@ def judge_claims(claims: List[Claim], passages: List[List[Passage]]) -> List[Jud
                       ensure_ascii=False)
     answer = ask_json(JUDGE_PROMPT, {"data": data}, task="claim_judge", schema=answer_schema(len(claims)))
 
-    try:
-        by_id = {int(r["id"]): r for r in answer["results"]}
-    except (KeyError, TypeError, ValueError) as e:
-        raise LLMBadOutput(f"The claim judge's answer has the wrong shape: {e!r}") from e
-
+    by_id = {str(r.get("id")): r for r in entries(answer, "results") if isinstance(r, dict)}
     judgments = []
     for number in range(1, len(claims) + 1):
-        r = by_id.get(number, {})
-        verdict = r.get("verdict")
-        if verdict not in ("supported", "contradicted", "unsupported"):
-            judgments.append(Judgment("unverified", "", "The model gave no usable verdict for this claim"))
+        r = by_id.get(str(number))
+        problem = problem_with(r, _result_schema(number)) if r else "it has no entry for this claim"
+        if problem:
+            judgments.append(Judgment("unverified", "", f"The model's answer cannot be used: {problem}"))
         else:
-            judgments.append(Judgment(verdict, str(r.get("quote") or ""), str(r.get("reason") or "")))
+            judgments.append(Judgment(r["verdict"], str(r["quote"]), str(r["reason"])))
     return judgments
 
 

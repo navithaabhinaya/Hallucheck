@@ -32,7 +32,10 @@ OLLAMA_GPU_LAYERS = int(os.environ["OLLAMA_GPU_LAYERS"]) if os.getenv("OLLAMA_GP
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
 LLM_RETRY_DELAYS = (2, 8)  # seconds to wait before each retry of a temporary failure
 
-PROMPT_VERSION = "v2"
+# Raise it when a prompt, or the way answers are read, changes. Cached answers,
+# saved benchmark progress and published scores belong to one version, so old and
+# new results are never mixed.
+PROMPT_VERSION = "v3"
 
 # Timeout for live PyPI lookups (fabricated-API checking) — keep short so a
 # slow/unreachable network doesn't stall the whole verification pipeline.

@@ -9,6 +9,7 @@ eval/results/, so that no number in the docs is typed by hand.
 import sys
 from pathlib import Path
 
+import config
 from eval import results_file
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,13 +38,33 @@ def cell(text: str, limit: int = 220) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
 
 
+def model_of(r: dict) -> str:
+    """What produced a score, in full."""
+    if not r.get("model"):
+        return "no model, lookups only"
+    methods = r.get("methods")
+    if not methods:
+        return f"`{r['model']}`"
+    return f"{methods['test_execution']} verdicts by test runs, {methods['llm_judge']} by `{r['model']}`"
+
+
+def not_measured(own: dict, public: dict) -> str:
+    measured = {r["model"].split("/")[0] for r in (*own.values(), *public.values()) if r.get("model")}
+    names = {"gemini": "Gemini", "groq": "Groq", "ollama": "Ollama"}
+    missing = [f"{names[p]} (`{config.DEFAULT_MODELS[p]}`)" for p in names if p not in measured]
+    if not missing:
+        return ""
+    default = " Gemini is the default provider, so the scores here do not describe the default setup." if "gemini" not in measured else ""
+    return f"**Not measured: {' and '.join(missing)}.**{default}"
+
+
 def own_table(own: dict) -> str:
     rows = []
     for check in OWN:
         if check in own:
             r, held = own[check], own[check]["splits"]["held_out"]
             rows.append([r["title"], r["cases"], held["total"], *(pct(held[m]) for m in METRICS),
-                         f"`{r['model']}`" if r["model"] else "none", r["date"]])
+                         model_of(r), r["date"]])
     return table(["Check", "Cases", "Held-out labels", "Precision", "Recall", "F1", "Model", "Date"], rows)
 
 
@@ -64,13 +85,13 @@ def false_alarms(r: dict) -> str:
     low, high = r["flagged_rate_ci95"]
     return (f"The fabricated-API check raised {r['samples_flagged']} false alarms on {r['samples_total']} correct samples "
             f"(95% CI of the rate: {pct(low)} to {pct(high)}). Only {r['samples_using_a_library']} of the samples use a "
-            f"library at all, so this says little about heavy library code.")
+            f"library at all, so this says little about heavy library code. No model is involved.")
 
 
 def summary(own: dict, public: dict) -> str:
     return "\n\n".join(["**Public datasets**", public_table(public), false_alarms(public["false_alarms"]),
                         "**Our own cases, held-out part.** Small and self-made, so read them as a regression test, "
-                        "not as accuracy in the wild.", own_table(own)])
+                        "not as accuracy in the wild.", own_table(own), not_measured(own, public)]).strip()
 
 
 def code_section(r: dict) -> str:
@@ -132,7 +153,7 @@ def own_section(own: dict) -> str:
         r = own[check]
         rows = [[name, r["splits"][key]["total"], pct(r["splits"][key]["accuracy"]),
                  *(pct(r["splits"][key][m]) for m in METRICS)] for name, key in (("Held out", "held_out"), ("Development", "dev"))]
-        model = f"Model `{r['model']}`, prompt version {r['prompt_version']}" if r["model"] else "No model used"
+        model = f"Judged by: {model_of(r)}" + (f", prompt version {r['prompt_version']}" if r["model"] else "")
         parts.append(f"### {r['title']}\n\n{r['cases']} cases, {r['total']} labels. {model}, {r['date']}. "
                      f"Positive: {', '.join(p.replace('_', ' ') for p in r['positive'])}.\n\n"
                      + table(["Split", "Labels", "Accuracy", "Precision", "Recall", "F1"], rows))
@@ -156,9 +177,10 @@ in `eval/results/`. Nothing is typed by hand.
 
 ## How to read this
 
-- **The model matters.** The LLM scores belong to the model named beside them:
-  a small one (4 billion parameters, 4-bit) that runs on a laptop. The default
-  model, Gemini, was not scored, because no API key was available. Its scores may differ in either direction.
+- **A score belongs to the model named beside it.** Another model can do better
+  or worse. {not_measured(own, public)}
+- **One version.** All model scores are for prompt version {config.PROMPT_VERSION}, which also covers
+  how answers are read. Scores of older versions are left out, not mixed in.
 - **The public datasets are public.** The model may have seen them in training,
   which would make these scores too good.
 - **They were only used for scoring.** No prompt or rule was changed because of

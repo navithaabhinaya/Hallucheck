@@ -18,7 +18,10 @@ function answer(system, user) {
       justification: n.includes('analytics') ? 'The spec does not mention tracking.' : 'The spec asks for it.',
     })) }
   }
-  if (system.includes("LOGIC plausibly")) return { verdict: 'pass', reason: 'The logic matches the spec.' }
+  if (system.includes("LOGIC plausibly")) {
+    const name = user.split('FUNCTION UNDER REVIEW:')[1].match(/def (\w+)/)[1]
+    return { function_name: name, verdict: 'pass', reason: 'The logic matches the spec.' }
+  }
   const { passages, claims } = JSON.parse(user)
   return { results: claims.map(({ id, claim, passages: [first] }) => {
     const quote = passages[first].split(/(?<=\.)\s/)

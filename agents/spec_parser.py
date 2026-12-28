@@ -15,7 +15,7 @@ from typing import List
 from langchain_core.prompts import ChatPromptTemplate
 
 from config import PROMPT_VERSION
-from services.llm import TEXT, LLMBadOutput, ask_json, object_schema
+from services.llm import TEXT, LLMBadOutput, ask_json, object_schema, problem_with
 
 
 @dataclass
@@ -63,13 +63,9 @@ def parse_spec(spec_text: str) -> ParsedSpec:
         'A function that reverses a string'
     """
     parsed = ask_json(SPEC_PARSE_PROMPT, {"spec": spec_text}, task="spec_parser", schema=ANSWER_SCHEMA)
-    try:
-        criteria = [
-            SpecCriterion(id=str(c.get("id", i)), description=c["description"], kind=c.get("kind", "behavior"))
-            for i, c in enumerate(parsed["criteria"], 1)
-        ]
-    except (KeyError, TypeError, AttributeError) as e:
-        raise LLMBadOutput(f"The spec parser's answer has the wrong shape: {e!r}") from e
+    if problem := problem_with(parsed, ANSWER_SCHEMA):
+        raise LLMBadOutput(f"The model's list of requirements cannot be used: {problem}")
+    criteria = [SpecCriterion(str(c["id"]), str(c["description"]), c["kind"]) for c in parsed["criteria"]]
     return ParsedSpec(raw_spec=spec_text, criteria=criteria)
 
 

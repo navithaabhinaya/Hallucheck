@@ -6,7 +6,8 @@ Example: a check called `naming` in the code pipeline.
    verdict, a reason and a line. Use three verdicts: good, bad, and "could not
    tell". Prefer code over a model. If you need the model, call
    `services.llm.ask_json`, which handles retries, caching and call counting,
-   and catch `LLMError` as "could not tell".
+   give it a schema, check the answer with `problem_with`, and treat both that
+   and `LLMError` as "could not tell".
 
 2. **Add it to the graph** in `agents/orchestrator.py`: a node wrapped in
    `traced`, its result and error in `PipelineState`, and its name in `CHECKS`.
@@ -25,7 +26,9 @@ Example: a check called `naming` in the code pipeline.
    the fast part of `eval/regression_gate.py`.
 
 6. **Test it** with the fake model in `tests/conftest.py`: one good case, one
-   bad case, and the model being unreachable.
+   bad case, and the model being unreachable. Add the call to
+   `tests/test_model_answers.py`, which sends broken, partial and empty answers.
 
-If you change a prompt, raise `PROMPT_VERSION` in `config.py`. Cached answers
-and saved benchmark progress are tied to it.
+If you change a prompt or how an answer is read, raise `PROMPT_VERSION` in
+`config.py` and run the LLM scorers and benchmarks again. Scores of an older
+version are no longer shown.

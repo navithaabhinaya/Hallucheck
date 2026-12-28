@@ -65,6 +65,7 @@ export interface CheckEvaluation extends Scores {
   splits: { dev: Scores; held_out: Scores }
   positive: string[]
   model: string | null
+  methods?: { test_execution: number; llm_judge: number } | null
   date: string
   wrong_dev: { case: string; item: string; expected: string; actual: string }[]
   wrong_held_out_count: number

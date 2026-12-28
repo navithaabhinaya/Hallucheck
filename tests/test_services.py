@@ -103,9 +103,9 @@ def test_llm_outage_means_unverified_plus_an_error_and_other_checks_survive(llm)
 
 def test_trace_counts_calls_per_step_across_worker_threads(llm):
     llm.replies.update(
-        spec_parser='{"criteria": []}',
-        scope_creep_checker='{"results": [{"function_name": "f", "verdict": "in_scope", "justification": ""}]}',
-        spec_deviation_checker='{"verdict": "pass", "reason": ""}')
+        spec_parser='{"criteria": [{"id": "c1", "description": "the function", "kind": "function"}]}',
+        scope_creep_checker='{"results": [{"function_name": "f", "verdict": "in_scope", "justification": "asked"}]}',
+        spec_deviation_checker='{"function_name": "f", "verdict": "pass", "reason": "ok"}')
     with use_run(RunContext()) as run:
         run_pipeline("Write `f()`.", "def f(): ...")
     steps = {s["name"]: s for s in run.trace()}
@@ -167,7 +167,7 @@ def test_every_model_call_fixes_the_shape_of_its_answer(monkeypatch, llm):
     monkeypatch.setattr("services.llm._send", spy)
     # Without a reply, one failed call would stop the calls after it.
     llm.replies.update(dict.fromkeys(["scope_creep_checker", "spec_deviation_checker", "claim_judge"], "{}"),
-                       spec_parser='{"criteria": []}')
+                       spec_parser='{"criteria": [{"id": "c1", "description": "the function", "kind": "function"}]}')
     run_pipeline("Write `add(a, b)`.", "def add(a, b):\n    return a + b\n\ndef extra():\n    pass\n")
     from documents.extract import Document
     from documents.pipeline import check_claims

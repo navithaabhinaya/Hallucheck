@@ -44,7 +44,7 @@ from typing import List
 from langchain_core.prompts import ChatPromptTemplate
 
 from config import PROMPT_VERSION
-from services.llm import TEXT, LLMBadOutput, ask_json, object_schema, tuple_schema
+from services.llm import TEXT, ask_json, entries, object_schema, problem_with, tuple_schema
 from agents.spec_parser import ParsedSpec
 from agents.code_analyzer import FunctionInfo
 
@@ -112,6 +112,11 @@ FUNCTIONS FOUND IN CODE:
 ])
 
 
+def _answer_schema(function_name: str) -> dict:
+    return object_schema(function_name={"const": function_name},
+                         verdict={"enum": ["in_scope", "scope_creep", "uncertain"]}, justification=TEXT)
+
+
 def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) -> List[ScopeCheckResult]:
     """
     Judge each function against the spec's criteria to detect scope creep.
@@ -132,10 +137,8 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
         "raw_spec": parsed_spec.raw_spec,
         "criteria_list": criteria_text,
         "function_list": functions_text,
-    }, task="scope_creep_checker", schema=object_schema(results=tuple_schema([
-        object_schema(function_name={"const": f.qualname},
-                      verdict={"enum": ["in_scope", "scope_creep", "uncertain"]}, justification=TEXT)
-        for f in functions])))
+    }, task="scope_creep_checker", schema=object_schema(
+        results=tuple_schema([_answer_schema(f.qualname) for f in functions])))
 
     # Methods are listed as "Class.method"; accept a bare "method" back when
     # only one listed function has that name.
@@ -143,20 +146,16 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
     qualnames = {f.name: f.qualname for f in functions if bare_names.count(f.name) == 1}
 
     known = {f.qualname for f in functions}
-    try:
-        answers = [(_normalize_function_name(r["function_name"]), r) for r in parsed["results"]]
-    except (KeyError, TypeError, AttributeError) as e:
-        raise LLMBadOutput(f"The scope checker's answer has the wrong shape: {e!r}") from e
-
-    result_objects = [
-        ScopeCheckResult(
-            function_name=qualnames.get(name, name),
-            verdict=r.get("verdict") if r.get("verdict") in ("in_scope", "scope_creep") else "uncertain",
-            justification=str(r.get("justification", "")),
-        )
-        for name, r in answers
-        if qualnames.get(name, name) in known  # ignore functions that are not in the code
-    ]
+    result_objects = []
+    for r in entries(parsed, "results"):
+        name = _normalize_function_name(str(r.get("function_name"))) if isinstance(r, dict) else ""
+        name = qualnames.get(name, name)
+        if name not in known:
+            continue  # no name, or a function that is not in the code
+        if problem := problem_with(r, _answer_schema(name)):
+            result_objects.append(ScopeCheckResult(name, "uncertain", f"The model's answer cannot be used: {problem}"))
+        else:
+            result_objects.append(ScopeCheckResult(name, r["verdict"], str(r["justification"])))
 
     # Safeguard: even with an explicit completeness instruction, an LLM can
     # still omit a function from its response. Never let that function

@@ -23,9 +23,9 @@ def client():
 @pytest.fixture
 def working(llm):
     llm.replies.update(
-        spec_parser='{"criteria": []}',
+        spec_parser='{"criteria": [{"id": "c1", "description": "the function", "kind": "function"}]}',
         scope_creep_checker='{"results": [{"function_name": "add", "verdict": "in_scope", "justification": "asked"}]}',
-        spec_deviation_checker='{"verdict": "uncertain", "reason": "hm"}')
+        spec_deviation_checker='{"function_name": "add", "verdict": "uncertain", "reason": "hm"}')
     return llm
 
 

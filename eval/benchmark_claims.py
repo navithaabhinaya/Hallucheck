@@ -28,6 +28,7 @@ from documents.claims import split_claims
 from eval.progress import Progress, QuotaReached
 from eval.scorer_claims import PROBLEMS, judge
 from eval.stats import cluster_intervals
+from services.llm import exact_model
 
 FOLDER = Path("data/benchmarks")
 SEED = 42
@@ -81,7 +82,7 @@ def main() -> None:
         **cluster_intervals(rows, PROBLEMS), "check": "claims", "dataset": "RAGTruth test split, QA and Summary",
         "dataset_size": len(responses), "responses": done, "claims": len(rows), "sample_seed": SEED,
         "unverified": sum(r["actual"] == "unverified" for r in rows),
-        "model": f"{config.LLM_PROVIDER}/{config.MODEL_NAME}", "prompt_version": config.PROMPT_VERSION,
+        "model": exact_model(), "prompt_version": config.PROMPT_VERSION,
         "date": date.today().isoformat(),
         "wrong": [r for r in rows if (r["expected"] in PROBLEMS) != (r["actual"] in PROBLEMS)],
     }

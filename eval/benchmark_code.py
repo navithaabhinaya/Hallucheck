@@ -22,6 +22,7 @@ from pathlib import Path
 import config
 from agents.spec_deviation_checker import _extract_function_source, _used_code, run_llm_judge
 from eval.stats import with_intervals
+from services.llm import exact_model
 from services.runtime import RunContext, use_run
 
 DATA = Path("data/benchmarks/code_benchmark.jsonl")
@@ -48,7 +49,7 @@ def summarise(rows: list, dataset_size: int) -> dict:
         "sample_size": len(rows),
         "sample_seed": SEED,
         "uncertain": sum(r["verdict"] == "uncertain" for r in rows),
-        "model": f"{config.LLM_PROVIDER}/{config.MODEL_NAME}",
+        "model": exact_model(),
         "prompt_version": config.PROMPT_VERSION,
         "date": date.today().isoformat(),
         "wrong": [{k: r[k] for k in ("id", "expected", "verdict", "reason")}

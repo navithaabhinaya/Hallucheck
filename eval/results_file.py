@@ -8,18 +8,25 @@ from datetime import date
 from pathlib import Path
 
 import config
+from services.llm import exact_model
 
 PATH = Path(__file__).parent / "results" / "latest.json"
 
 
 def load() -> dict:
-    return json.loads(PATH.read_text()) if PATH.exists() else {}
+    return _current(json.loads(PATH.read_text())) if PATH.exists() else {}
+
+
+def _current(results: dict) -> dict:
+    """Drops LLM scores of another prompt version: they say nothing about this one."""
+    return {name: r for name, r in results.items()
+            if r.get("prompt_version") in (None, config.PROMPT_VERSION)}
 
 
 def load_benchmarks() -> dict:
     """Scores on public datasets, written by the eval.benchmark_* scripts."""
-    return {p.stem.removeprefix("benchmark_"): json.loads(p.read_text())
-            for p in sorted(PATH.parent.glob("benchmark_*.json"))}
+    return _current({p.stem.removeprefix("benchmark_"): json.loads(p.read_text())
+                     for p in sorted(PATH.parent.glob("benchmark_*.json"))})
 
 
 def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
@@ -28,8 +35,10 @@ def save(check: str, title: str, results: dict, uses_llm: bool) -> None:
     everything[check] = {
         "title": title,
         **{k: results[k] for k in keep},
+        # Only for spec deviation: how many verdicts came from test runs, and from the model
+        "methods": results.get("method_counts"),
         "positive": sorted(results["positive"]),
-        "model": f"{config.LLM_PROVIDER}/{config.MODEL_NAME}" if uses_llm else None,
+        "model": exact_model() if uses_llm else None,
         "prompt_version": config.PROMPT_VERSION if uses_llm else None,
         "date": date.today().isoformat(),
         "wrong_dev": [m for m in results["mismatches"] if m["split"] == "dev"],

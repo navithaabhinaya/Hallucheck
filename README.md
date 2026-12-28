@@ -84,15 +84,16 @@ To check every pull request of a project, copy
 | Check | Sample | Precision (95% CI) | Recall (95% CI) | F1 (95% CI) | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- |
 
-The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code.
+The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code. No model is involved.
 
 **Our own cases, held-out part.** Small and self-made, so read them as a regression test, not as accuracy in the wild.
 
 | Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
-| Claims check | 8 | 14 | n/a | 0.0% | 0.0% | `ollama/qwen3:4b` | 2026-12-28 |
-| Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+| Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
+| Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
+
+**Not measured: Gemini (`gemini-3.6-flash`) and Groq (`openai/gpt-oss-20b`) and Ollama (`qwen3:4b`).** Gemini is the default provider, so the scores here do not describe the default setup.
 <!-- end of results -->
 
 The method, the sources, the cases it gets wrong and how to repeat the

@@ -111,6 +111,12 @@ def node_check_fabricated_apis(state: PipelineState) -> dict:
 
 def node_check_scope_creep(state: PipelineState) -> dict:
     """Node 3b: LLM-judgment check -- is anything unrequested scope creep?"""
+    if state["spec_parse_error"]:
+        # Without knowing what was asked for, "in scope" would be a guess.
+        reason = f"Not judged, because the spec could not be read: {state['spec_parse_error']}"
+        return {"scope_creep_error": reason, "scope_results": [
+            ScopeCheckResult(f.qualname, "uncertain", reason, line=f.line_number)
+            for f in state["code_analysis"].functions]}
     try:
         results = check_scope_creep(state["parsed_spec"], state["code_analysis"].functions)
         return {"scope_results": results}

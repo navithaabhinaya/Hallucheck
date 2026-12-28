@@ -63,7 +63,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from config import PROMPT_VERSION
 from sandbox import client as sandbox
 from sandbox.client import SandboxUnavailable
-from services.llm import TEXT, LLMError, ask_json, object_schema
+from services.llm import TEXT, LLMBadOutput, LLMError, ask_json, object_schema, problem_with
 from agents.code_analyzer import FunctionInfo
 
 
@@ -149,24 +149,21 @@ def run_llm_judge(
     context: str = "",
 ) -> DeviationCheckResult:
     """LLM-judgment fallback when no test cases exist for a function."""
+    schema = object_schema(function_name={"const": function_name},
+                           verdict={"enum": ["pass", "fail", "uncertain"]}, reason=TEXT)
     try:
         parsed = ask_json(LLM_JUDGE_PROMPT, {
             "raw_spec": raw_spec,
             "function_code": function_source,
             "context": context or "(none)",
-        }, task="spec_deviation_checker", max_tokens=300, schema=object_schema(
-            function_name={"const": function_name}, verdict={"enum": ["pass", "fail", "uncertain"]}, reason=TEXT))
+        }, task="spec_deviation_checker", max_tokens=300, schema=schema)
+        if problem := problem_with(parsed, schema):
+            raise LLMBadOutput(f"The model's answer cannot be used: {problem}")
     except LLMError as e:
         return DeviationCheckResult(function_name, "uncertain", "llm_judge",
                                     f"Not judged: {e}", error=str(e))
 
-    verdict = parsed.get("verdict")
-    return DeviationCheckResult(
-        function_name=function_name,
-        verdict=verdict if verdict in ("pass", "fail") else "uncertain",
-        method="llm_judge",
-        reason=str(parsed.get("reason", "")),
-    )
+    return DeviationCheckResult(function_name, parsed["verdict"], "llm_judge", str(parsed["reason"]))
 
 
 def check_spec_deviation(
