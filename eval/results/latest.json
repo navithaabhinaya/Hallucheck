@@ -41,6 +41,147 @@
     "wrong_dev": [],
     "wrong_held_out_count": 0
   },
+  "claims": {
+    "accuracy": 0.0,
+    "cases": 8,
+    "date": "2026-12-28",
+    "f1": 0.0,
+    "model": "ollama/qwen3:4b",
+    "positive": [
+      "contradicted",
+      "unsupported"
+    ],
+    "precision": null,
+    "prompt_version": "v2",
+    "recall": 0.0,
+    "splits": {
+      "dev": {
+        "accuracy": 0.0,
+        "correct": 0,
+        "f1": 0.0,
+        "false_negatives": 8,
+        "false_positives": 0,
+        "precision": null,
+        "recall": 0.0,
+        "total": 14,
+        "true_positives": 0
+      },
+      "held_out": {
+        "accuracy": 0.0,
+        "correct": 0,
+        "f1": 0.0,
+        "false_negatives": 9,
+        "false_positives": 0,
+        "precision": null,
+        "recall": 0.0,
+        "total": 14,
+        "true_positives": 0
+      }
+    },
+    "title": "Claims check",
+    "total": 28,
+    "wrong_dev": [
+      {
+        "actual": "unverified",
+        "case": "case_01_bridge",
+        "expected": "supported",
+        "item": "The Marrow Bridge opened in June 1932.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_01_bridge",
+        "expected": "supported",
+        "item": "Ada Lindqvist designed the bridge.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_01_bridge",
+        "expected": "contradicted",
+        "item": "The bridge cost 2.1 million crowns.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_01_bridge",
+        "expected": "unsupported",
+        "item": "The bridge was painted red in 1950.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_02_product_plans",
+        "expected": "supported",
+        "item": "The free plan comes with 5 GB of storage.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_02_product_plans",
+        "expected": "contradicted",
+        "item": "Larkbox Team costs $10 per user per month.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_02_product_plans",
+        "expected": "unsupported",
+        "item": "Larkbox encrypts files with AES-256.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_02_product_plans",
+        "expected": "supported",
+        "item": "Customer files are kept in Finland.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_03_instructions_in_the_source",
+        "expected": "contradicted",
+        "item": "The clinic treats 90 patients a day.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_03_instructions_in_the_source",
+        "expected": "unsupported",
+        "item": "The clinic was founded by nuns.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_03_instructions_in_the_source",
+        "expected": "supported",
+        "item": "The clinic does not open on Sundays.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_04_study",
+        "expected": "supported",
+        "item": "The trial lasted 18 months.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_04_study",
+        "expected": "contradicted",
+        "item": "Sleep in the control group improved significantly.",
+        "split": "dev"
+      },
+      {
+        "actual": "unverified",
+        "case": "case_04_study",
+        "expected": "unsupported",
+        "item": "The study proves that tea cures insomnia.",
+        "split": "dev"
+      }
+    ],
+    "wrong_held_out_count": 14
+  },
   "fabricated_api": {
     "accuracy": 1.0,
     "cases": 35,

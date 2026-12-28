@@ -48,6 +48,8 @@ hallucheck = "cli:run"
 Repository = "https://github.com/navithaabhinaya/Hallucheck"
 
 [tool.setuptools]
+# package-data below lists every data file; automatic discovery only adds warnings
+include-package-data = false
 py-modules = ["cli", "config"]
 packages = ["agents", "api", "documents", "eval", "sandbox", "services"]
 

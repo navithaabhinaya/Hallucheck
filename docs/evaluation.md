@@ -15,6 +15,7 @@ The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of
 | Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+| Claims check | 8 | 14 | n/a | 0.0% | 0.0% | `ollama/qwen3:4b` | 2026-12-28 |
 | Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
 
 ## How to read this
@@ -53,6 +54,28 @@ libraries, and citation labels against Crossref and arXiv
 | --- | --- | --- | --- | --- | --- |
 | Held out | 28 | 100.0% | 100.0% | 100.0% | 100.0% |
 | Development | 48 | 100.0% | 100.0% | 100.0% | 100.0% |
+
+### Claims check
+
+8 cases, 28 labels. Model `ollama/qwen3:4b`, prompt version v2, 2026-12-28. Positive: contradicted, unsupported.
+
+| Split | Labels | Accuracy | Precision | Recall | F1 |
+| --- | --- | --- | --- | --- | --- |
+| Held out | 14 | 0.0% | n/a | 0.0% | 0.0% |
+| Development | 14 | 0.0% | n/a | 0.0% | 0.0% |
+
+Wrong development cases:
+
+| Case | Item | Truth | Verdict |
+| --- | --- | --- | --- |
+| case_01_bridge | The Marrow Bridge opened in June 1932. | supported | unverified |
+| case_01_bridge | Ada Lindqvist designed the bridge. | supported | unverified |
+| case_01_bridge | The bridge cost 2.1 million crowns. | contradicted | unverified |
+| case_01_bridge | The bridge was painted red in 1950. | unsupported | unverified |
+| case_02_product_plans | The free plan comes with 5 GB of storage. | supported | unverified |
+| case_02_product_plans | Larkbox Team costs $10 per user per month. | contradicted | unverified |
+
+14 held-out labels were wrong. They are not listed, so that nobody tunes on them.
 
 ### Citations check
 

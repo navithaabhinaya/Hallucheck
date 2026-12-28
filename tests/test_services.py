@@ -142,3 +142,16 @@ def test_hanging_library_is_unverified_and_keeps_earlier_answers(monkeypatch, tm
 
 def test_library_that_prints_or_opens_things_is_harmless():
     assert api_checker.resolve_paths(["this.s", "json.dumps"])["json.dumps"][0] is True
+
+
+def test_ollama_must_answer_the_claim_judge_in_the_right_shape(monkeypatch):
+    """A small local model copied its JSON input back, so every claim was unverified."""
+    from documents.judge import answer_schema
+    from services import llm as client
+
+    monkeypatch.setattr(config, "LLM_PROVIDER", "ollama")
+    schema = answer_schema(3)
+    ids = [item["properties"]["id"]["const"] for item in schema["properties"]["results"]["prefixItems"]]
+    assert ids == [1, 2, 3]
+    assert client._chat_model(schema=schema).format == schema
+    assert client._chat_model().format == "json"

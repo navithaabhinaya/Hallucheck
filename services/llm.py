@@ -43,7 +43,7 @@ def missing_setup() -> str | None:
     return None
 
 
-def _chat_model(max_tokens: int = 900):
+def _chat_model(max_tokens: int = 900, schema: dict | None = None):
     # Imported here so that using one provider does not need the others.
     if config.LLM_PROVIDER == "groq":
         from langchain_groq import ChatGroq
@@ -52,7 +52,7 @@ def _chat_model(max_tokens: int = 900):
                         model_kwargs={"response_format": {"type": "json_object"}})
     if config.LLM_PROVIDER == "ollama":
         from langchain_ollama import ChatOllama
-        return ChatOllama(model=config.MODEL_NAME, base_url=config.OLLAMA_URL, temperature=0, format="json",
+        return ChatOllama(model=config.MODEL_NAME, base_url=config.OLLAMA_URL, temperature=0, format=schema or "json",
                           reasoning=False, num_ctx=config.OLLAMA_CONTEXT, num_predict=max_tokens,
                           num_gpu=config.OLLAMA_GPU_LAYERS, client_kwargs={"timeout": config.LLM_TIMEOUT_SECONDS})
     from langchain_google_genai import ChatGoogleGenerativeAI
@@ -60,9 +60,9 @@ def _chat_model(max_tokens: int = 900):
                                   max_retries=0, timeout=config.LLM_TIMEOUT_SECONDS)
 
 
-def _send(messages: list, task: str, max_tokens: int = 900):
+def _send(messages: list, task: str, max_tokens: int = 900, schema: dict | None = None):
     """One request. Tests replace this function; `task` tells them which reply to give."""
-    return _chat_model(max_tokens).invoke(messages).content
+    return _chat_model(max_tokens, schema).invoke(messages).content
 
 
 def _is_temporary(error: Exception) -> bool:
@@ -101,13 +101,16 @@ def _parse_json(text: str) -> dict:
     return parsed
 
 
-def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens: int = 900) -> dict:
+def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens: int = 900, schema: dict | None = None) -> dict:
     """
     Send a prompt and return the JSON object it answers with, or raise LLMError.
 
     max_tokens only applies to Ollama, where a small model can otherwise ramble
     for many minutes. Hosted models have their own limits, and may count hidden
     reasoning towards a cap.
+
+    schema is a JSON schema that Ollama enforces while it writes. Without it, a
+    small model given JSON input tends to copy it back instead of answering.
     """
     run = current_run()
     if run and run.llm_down:
@@ -115,14 +118,14 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens:
 
     messages = prompt.format_messages(**variables)
     key = hashlib.sha256(json.dumps(
-        [config.LLM_PROVIDER, config.MODEL_NAME, config.PROMPT_VERSION, [(m.type, m.content) for m in messages]]
+        [config.LLM_PROVIDER, config.MODEL_NAME, config.PROMPT_VERSION, [(m.type, m.content) for m in messages], schema]
     ).encode()).hexdigest()
     use_cache = run is None or run.use_cache
     if use_cache and (cached := store.cache_get("llm", key)) is not None:
         return cached
 
     try:
-        content = _send_with_retries(messages, task, run, max_tokens)
+        content = _send_with_retries(messages, task, run, max_tokens, schema)
     except LLMUnavailable as e:
         if run:
             run.llm_down = str(e)
@@ -133,7 +136,7 @@ def ask_json(prompt: ChatPromptTemplate, variables: dict, task: str, max_tokens:
     return answer
 
 
-def _send_with_retries(messages, task, run, max_tokens):
+def _send_with_retries(messages, task, run, max_tokens, schema):
     problem = missing_setup()
     if problem:
         raise LLMUnavailable(problem)
@@ -141,7 +144,7 @@ def _send_with_retries(messages, task, run, max_tokens):
         if run:
             run.count_llm_call(current_step())
         try:
-            return _send(messages, task, max_tokens)
+            return _send(messages, task, max_tokens, schema)
         except Exception as e:
             if delay is None or not _is_temporary(e):
                 raise LLMUnavailable(f"{config.LLM_PROVIDER} request failed: {str(e)[:300] or type(e).__name__}") from e

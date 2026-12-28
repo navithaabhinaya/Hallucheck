@@ -41,6 +41,17 @@ Respond ONLY with valid JSON, with one result for every claim id:
 ])
 
 
+def answer_schema(count: int) -> dict:
+    """One result per claim, in order, so that none can be skipped or repeated."""
+    def result(number):
+        return {"type": "object", "required": ["id", "verdict", "quote", "reason"], "properties": {
+            "id": {"const": number}, "verdict": {"enum": ["supported", "contradicted", "unsupported"]},
+            "quote": {"type": "string"}, "reason": {"type": "string"}}}
+    return {"type": "object", "required": ["results"], "properties": {
+        "results": {"type": "array", "prefixItems": [result(n) for n in range(1, count + 1)],
+                    "minItems": count, "maxItems": count}}}
+
+
 def judge_claims(claims: List[Claim], passages: List[List[Passage]]) -> List[Judgment]:
     """Judge one batch. Raises LLMError if there is no usable answer."""
     # Claims in a batch often share passages, so each is sent once.
@@ -52,7 +63,7 @@ def judge_claims(claims: List[Claim], passages: List[List[Passage]]) -> List[Jud
         items.append({"id": number, "claim": claim.text, "passages": [unique.index(p.text) + 1 for p in found]})
     data = json.dumps({"passages": {str(i): text for i, text in enumerate(unique, 1)}, "claims": items},
                       ensure_ascii=False)
-    answer = ask_json(JUDGE_PROMPT, {"data": data}, task="claim_judge")
+    answer = ask_json(JUDGE_PROMPT, {"data": data}, task="claim_judge", schema=answer_schema(len(claims)))
 
     try:
         by_id = {int(r["id"]): r for r in answer["results"]}

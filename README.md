@@ -91,6 +91,7 @@ The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of
 | Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
+| Claims check | 8 | 14 | n/a | 0.0% | 0.0% | `ollama/qwen3:4b` | 2026-12-28 |
 | Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | none | 2026-12-28 |
 <!-- end of results -->
 
