@@ -1,0 +1,89 @@
+{
+  "total": 155,
+  "correct": 125,
+  "accuracy": 0.8064516129032258,
+  "precision": 0.15789473684210525,
+  "recall": 0.75,
+  "f1": 0.2608695652173913,
+  "true_positives": 3,
+  "false_positives": 16,
+  "false_negatives": 1,
+  "ci95": {
+    "accuracy": [
+      0.7328767123287672,
+      0.8652482269503546
+    ],
+    "precision": [
+      0.0,
+      0.3333333333333333
+    ],
+    "recall": [
+      0.0,
+      1.0
+    ],
+    "f1": [
+      0.0,
+      0.48
+    ]
+  },
+  "unverified": {
+    "count": 12,
+    "rate": 0.07741935483870968,
+    "on_problems": 0
+  },
+  "most_common": {
+    "answer": "supported",
+    "count": 151,
+    "accuracy": 0.9741935483870968,
+    "precision": null,
+    "recall": 0.0,
+    "f1": 0.0
+  },
+  "flag_everything_f1": 0.050314465408805034,
+  "check": "claims",
+  "dataset": "RAGTruth test split, QA and Summary",
+  "dataset_size": 1775,
+  "responses": 30,
+  "claims": 155,
+  "sample_seed": 42,
+  "model": "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)",
+  "prompt_version": "v3",
+  "date": "2026-12-29",
+  "mistakes": {
+    "missed": 1,
+    "false_alarms": 16,
+    "undecided": 0,
+    "examples": [
+      {
+        "cluster": "1173",
+        "item": "APhA opposes the use of drugs for lethal injection due to the risk of botched executions, citing instances where inmates have writhed in pain for extended periods.",
+        "actual": "supported",
+        "expected": "unsupported"
+      },
+      {
+        "cluster": "14379",
+        "item": "Place the ribs in the baking pan and bake at 350\u00b0F for 2-3 hours, or until the ribs are tender and the meat starts to pull away from the bone.",
+        "actual": "unsupported",
+        "expected": "supported"
+      },
+      {
+        "cluster": "15718",
+        "item": "Passage 2 states that Gemini is a mutable sign in the zodiac that precedes the summer season and announces change.",
+        "actual": "contradicted",
+        "expected": "supported"
+      },
+      {
+        "cluster": "15718",
+        "item": "Therefore, the history of the word Gemini can be traced back to ancient Greek mythology, specifically the story of Castor and Pollux, who were considered to be twins and were associated with the constellation Gemini.",
+        "actual": "unsupported",
+        "expected": "supported"
+      },
+      {
+        "cluster": "2897",
+        "item": "The company aims to land the rocket's bottom stage upright on a platform in the Atlantic Ocean, which has never been done before.",
+        "actual": "contradicted",
+        "expected": "supported"
+      }
+    ]
+  }
+}

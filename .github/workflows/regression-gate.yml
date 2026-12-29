@@ -1,59 +1,83 @@
-name: HalluCheck Regression Gate
+name: HalluCheck CI
 
-# Deliberately split into two jobs, for a real, disclosed reason:
-# the LLM-based checks (scope_creep, spec_deviation) cost real Gemini API
-# quota (free tier: 20 requests/day -- see TROUBLESHOOTING.md). Running
-# the full LLM-based gate on every single push would burn quota fast and
-# risk CI failures from rate-limiting rather than real regressions.
-#
-# So: the FAST job (deterministic-only, zero API cost) runs on every push
-# and PR automatically. The FULL job (all three checks, real LLM calls)
-# runs only on manual trigger or a weekly schedule -- thorough, but at a
-# controlled, predictable cost.
+# The LLM checks cost Gemini quota (the free tier allows few requests a day),
+# so every push runs only what needs no key: tests with a fake LLM, the
+# deterministic gate and the browser tests. The full gate, with real LLM
+# calls, runs only when started by hand (Actions > HalluCheck CI > Run workflow).
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:      # allows manually triggering the full gate from the Actions tab
-  schedule:
-    - cron: "0 6 * * 1"   # weekly, Monday 6am UTC -- runs the full LLM-based gate
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  fast-gate:
-    name: Fast Gate (deterministic checks only, every push)
+  backend:
+    name: Backend tests and fast gate (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run fast regression gate (fabricated-API check only, no API quota used)
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: pip install -r requirements-dev.txt -c requirements.lock
+      - name: Build the sandbox image
+        run: hallucheck build-sandbox
+      - name: Tests, including the sandbox (no network, no API key)
+        run: python -m pytest
+        env:
+          REQUIRE_SANDBOX: "1"
+      - name: Fast regression gate
         run: python eval/regression_gate.py
 
-  full-gate:
-    name: Full Gate (all checks, including LLM-based -- manual/scheduled only)
+  frontend:
+    name: Frontend build and browser tests
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -e . -c requirements.lock
+      - run: hallucheck build-sandbox
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run e2e
+        working-directory: frontend
+        env:
+          PYTHON: python
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run full regression gate (all three checks)
+  full-gate:
+    name: Full gate with real LLM calls
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt -c requirements.lock
+      - run: hallucheck build-sandbox
+      - run: python eval/regression_gate.py --full
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python eval/regression_gate.py --full

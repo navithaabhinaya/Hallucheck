@@ -1,0 +1,35 @@
+/* Every colour, size and space in the app comes from here. */
+:root {
+  --bg: #04141a;
+  --panel: #0a2229;
+  --panel-raised: #0f2c35;
+  --border: #1e4650;
+  --border-strong: #5d8791; /* control outlines: at least 3:1 on panels */
+  --accent: #00e0f0;
+  --accent-soft: #0b4a55;
+  --on-accent: #04141a;
+  --text: #eaf6f8;
+  --text-2: #a3bcc2;
+
+  --pass: #5be584;
+  --fail: #ff6b7a;
+  --unsupported: #ffc940;
+  --unverified: #35d6e6;
+  --tint: 9%; /* how much of a verdict colour its background gets */
+
+  --font: 'Inter Variable', system-ui, sans-serif;
+  --mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --size-s: 13px;
+  --size-m: 15px;
+  --size-l: 18px;
+  --size-xl: 24px;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --radius: 10px;
+  --radius-s: 7px;
+}

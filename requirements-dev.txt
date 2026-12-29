@@ -1,0 +1,2 @@
+#   pip install -r requirements-dev.txt -c requirements.lock
+-e .[dev]

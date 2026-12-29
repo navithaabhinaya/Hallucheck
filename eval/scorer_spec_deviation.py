@@ -7,8 +7,8 @@ agreement with hand-labeled expected verdicts.
 Two things this scorer checks, deliberately different from the other two
 scorers:
 
-1. Standard accuracy: does the checker's verdict match the expected one,
-   for each REQUESTED function.
+1. Accuracy, precision, recall and F1 for each REQUESTED function, with
+   "fail" as the positive class.
 
 2. Scoping boundary check (regression test for entry #17's fix): for
    case_04, the golden set intentionally does NOT include an expected
@@ -18,114 +18,89 @@ scorers:
    change reintroduces the old bug (judging every function instead of
    just requested ones), this scorer will catch it as a scoping violation,
    not just silently ignore the extra unexpected entry.
+
+Costs 1 LLM call per case without test cases, and none for the others:
+    python -m eval.scorer_spec_deviation [--save] [--mlflow]
 """
 
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agents.spec_parser import parse_spec
+from config import MODEL_NAME
 from agents.code_analyzer import analyze_code
 from agents.spec_deviation_checker import check_spec_deviation
 from eval.golden_set_spec_deviation import GOLDEN_SET
+from eval.progress import QuotaReached
+from services.runtime import RunContext, use_run
+from eval.metrics import compute, context, for_mlflow, scorer_main, summarise
 
 
-def run_scorer():
-    total = 0
-    correct = 0
+def _judge(case: dict, functions: list) -> dict:
+    with use_run(RunContext(use_cache=False)) as run:
+        results = check_spec_deviation(case["spec"], functions, case["code"], case["test_cases"])
+    if run.llm_down:
+        raise QuotaReached(run.llm_down)
+    return {r.function_name: [r.verdict, r.method] for r in results}
+
+
+def run_scorer(core_only: bool = False, progress=None) -> dict:
+    """core_only keeps to the few cases that fit a free-tier Gemini quota."""
+    cases = [c for c in GOLDEN_SET if c.get("core") or not core_only]
+    rows = []
     scoping_violations = []  # cases where an unexpected function appeared
-    mismatches = []
-    method_counts = {"test_execution": 0, "llm_judge": 0}
+    judged = []  # the rows the model decided, without a test run
+    method_counts = {"test_execution": 0, "llm_judge": 0, "parser": 0}
 
-    for case in GOLDEN_SET:
-        parsed_spec = parse_spec(case["spec"])
+    for case in cases:
+        def add(item, expected, actual):
+            rows.append({"case": case["id"], "split": case["split"],
+                         "item": item, "expected": expected, "actual": actual})
+
         analysis = analyze_code(case["code"])
-        results = check_spec_deviation(
-            parsed_spec, analysis.functions, case["code"], case["test_cases"]
-        )
+        if case.get("expected_syntax_error"):
+            add("syntax", "syntax_error", "parsed" if analysis.syntax_valid else "syntax_error")
+            method_counts["parser"] += 1
+            continue
 
-        actual_by_name = {r.function_name: r for r in results}
+        inputs = [case["spec"], case["code"], case["test_cases"]]
+        results = (progress.get_or_run(inputs, lambda: _judge(case, analysis.functions)) if progress
+                   else _judge(case, analysis.functions))
 
-        # Scoping boundary check: results should contain EXACTLY the
-        # expected functions, no more, no less.
-        actual_names = set(actual_by_name.keys())
-        expected_names = set(case["expected_verdicts"].keys())
-        unexpected = actual_names - expected_names
+        # Scoping boundary check: only the expected functions may be judged.
+        unexpected = set(results) - set(case["expected_verdicts"])
         if unexpected:
-            scoping_violations.append({
-                "case": case["id"],
-                "unexpected_functions": list(unexpected),
-            })
+            scoping_violations.append({"case": case["id"], "unexpected_functions": sorted(unexpected)})
 
-        for func_name, expected_verdict in case["expected_verdicts"].items():
-            total += 1
-            result = actual_by_name.get(func_name)
-
-            if result is None:
-                mismatches.append({
-                    "case": case["id"], "function": func_name,
-                    "expected": expected_verdict, "actual": "MISSING",
-                })
-                continue
-
-            method_counts[result.method] = method_counts.get(result.method, 0) + 1
-
-            if result.verdict == expected_verdict:
-                correct += 1
-            else:
-                mismatches.append({
-                    "case": case["id"], "function": func_name,
-                    "expected": expected_verdict, "actual": result.verdict,
-                })
-
-    accuracy = correct / total if total > 0 else 0
+        for name, expected in case["expected_verdicts"].items():
+            verdict, method = results.get(name, ("MISSING", None))
+            if method:
+                method_counts[method] += 1
+            add(name, expected, verdict)
+            if method == "llm_judge":
+                judged.append(rows[-1])
 
     return {
-        "total_checked": total,
-        "correct": correct,
-        "accuracy": accuracy,
+        **summarise(rows, positive="fail", cases=len(cases)),
         "method_counts": method_counts,
+        "model_only": {**compute(judged, "fail"), **context(judged, "fail")},
         "scoping_violations": scoping_violations,
-        "mismatches": mismatches,
     }
 
 
-def log_to_mlflow():
-    """Log real spec-deviation scorer results to MLflow."""
+def log_to_mlflow(results: dict) -> None:
+    """Log results that were already computed, so logging costs no extra LLM calls."""
     from eval.tracker import log_run
 
-    results = run_scorer()
     log_run(
         prompt_version="spec_deviation_v1",
-        model_name="gemini-3.6-flash",
-        metrics={
-            "accuracy": results["accuracy"],
-            "scoping_violations": len(results["scoping_violations"]),
-            "test_execution_checks": results["method_counts"].get("test_execution", 0),
-            "llm_judge_checks": results["method_counts"].get("llm_judge", 0),
-        },
+        model_name=MODEL_NAME,
+        metrics={**for_mlflow(results), "scoping_violations": len(results["scoping_violations"])},
     )
-    print("\nLogged spec-deviation scorer results to MLflow.")
 
 
 if __name__ == "__main__":
-    results = run_scorer()
-
-    print(f"Total checked: {results['total_checked']}")
-    print(f"Correct: {results['correct']}")
-    print(f"Accuracy: {results['accuracy']:.2%}")
-    print(f"Method breakdown: {results['method_counts']}")
-
-    if results["scoping_violations"]:
-        print("\nSCOPING VIOLATIONS (unexpected functions in results):")
-        for v in results["scoping_violations"]:
-            print(f"  [{v['case']}] unexpected: {v['unexpected_functions']}")
-    else:
-        print("\nNo scoping violations -- checker correctly only judges requested functions.")
-
-    if results["mismatches"]:
-        print("\nMismatches:")
-        for m in results["mismatches"]:
-            print(f"  [{m['case']}] {m['function']}: expected={m['expected']}, actual={m['actual']}")
-    else:
-        print("\nNo mismatches -- checker matches all golden set expectations.")
+    results = scorer_main("spec_deviation", "Spec deviation check", run_scorer, log_to_mlflow, uses_llm=True)
+    print(f"  Method breakdown: {results['method_counts']}")
+    for v in results["scoping_violations"]:
+        print(f"  SCOPING VIOLATION [{v['case']}] unexpected: {v['unexpected_functions']}")

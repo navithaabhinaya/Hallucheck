@@ -1,0 +1,148 @@
+{
+  "total": 200,
+  "correct": 120,
+  "accuracy": 0.6,
+  "precision": 0.6581196581196581,
+  "recall": 0.77,
+  "f1": 0.7096774193548387,
+  "true_positives": 77,
+  "false_positives": 40,
+  "false_negatives": 23,
+  "ci95": {
+    "accuracy": [
+      0.5308354385001253,
+      0.6653953603162105
+    ],
+    "precision": [
+      0.5683696349970929,
+      0.7378163142124509
+    ],
+    "recall": [
+      0.6784543514317231,
+      0.8415684525312359
+    ],
+    "f1": [
+      0.6372549019607843,
+      0.775
+    ]
+  },
+  "unverified": {
+    "count": 26,
+    "rate": 0.13,
+    "on_problems": 9
+  },
+  "most_common": {
+    "answer": "fail",
+    "count": 100,
+    "accuracy": 0.5,
+    "precision": 0.5,
+    "recall": 1.0,
+    "f1": 0.6666666666666666
+  },
+  "flag_everything_f1": 0.6666666666666666,
+  "check": "spec_deviation",
+  "dataset": "code_benchmark.jsonl",
+  "dataset_size": 200,
+  "sample_size": 200,
+  "sample_seed": 42,
+  "model": "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)",
+  "prompt_version": "v4",
+  "max_answer_tokens": 1000,
+  "cut_off": 22,
+  "date": "2026-12-29",
+  "mistakes": {
+    "missed": 14,
+    "false_alarms": 40,
+    "undecided": 26,
+    "examples": [
+      {
+        "id": "bench-063",
+        "expected": "fail",
+        "verdict": "pass",
+        "reason": "The function checks if the sorted versions of both strings are equal. Since sorting removes order and only keeps character counts, this correctly determines if both strings have the same characters with the same ...",
+        "spec": "Write a Python function named `same_chars`. Check if two words have the same characters. >>> same_chars('eabcdzzzz', 'dddzzzzzzzddeddabc') True >>> same_chars('abcd', 'dddddddabc') True >>> same_chars('dddddddabc', ..."
+      },
+      {
+        "id": "bench-189",
+        "expected": "fail",
+        "verdict": "pass",
+        "reason": "The function takes a list `l` and an integer `m`, then returns the list from index `m` to the end concatenated with the list from the start to index `m`. This correctly rotates the list to the right by `m` positions.",
+        "spec": "Write a Python function named `rotate_right`. Write a function to rotate a given list by specified number of items to the right direction."
+      },
+      {
+        "id": "bench-007",
+        "expected": "pass",
+        "verdict": "fail",
+        "reason": "The function uses `s.split()` which splits the input string `s` into a list of words, but the spec says to shortlist words from a given list of words. The function expects a string `s` as input, but the spec implies the ...",
+        "spec": "Write a Python function named `long_words`. Write a function to shortlist words that are longer than n from a given list of words."
+      },
+      {
+        "id": "bench-058",
+        "expected": "pass",
+        "verdict": "fail",
+        "reason": "The formula for the nth hexagonal number is n*(2*n - 1), but the standard formula is n*(2*n - 1) which is correct. Wait, let me double-check. The nth hexagonal number is given by H_n = n*(2*n - 1). For example, H_1 = 1, ...",
+        "spec": "Write a Python function named `hexagonal_num`. Write a function to find the nth hexagonal number."
+      },
+      {
+        "id": "bench-036",
+        "expected": "pass",
+        "verdict": "uncertain",
+        "reason": "Not judged: The model did not return valid JSON: '{\\n \"function_name\": \"iscube\",\\n \"verdict\": \"fail\",\\n \"reason\": \"The function uses rounding which can cause incorrect results for non-integer cube roots. For example, 8 ...",
+        "spec": "Write a Python function named `iscube`. Write a function that takes an integer a and returns True if this ingeger is a cube of some integer number. Note: you may assume the input is always valid. Examples: iscube(1) ==> ..."
+      }
+    ]
+  },
+  "first_100": {
+    "total": 100,
+    "correct": 60,
+    "accuracy": 0.6,
+    "precision": 0.6229508196721312,
+    "recall": 0.8260869565217391,
+    "f1": 0.7102803738317757,
+    "true_positives": 38,
+    "false_positives": 23,
+    "false_negatives": 8,
+    "ci95": {
+      "accuracy": [
+        0.5020007846184025,
+        0.6906002538863971
+      ],
+      "precision": [
+        0.49747627570942377,
+        0.7338566957163276
+      ],
+      "recall": [
+        0.6927636765607748,
+        0.9091431643111074
+      ],
+      "f1": [
+        0.6067415730337079,
+        0.8
+      ]
+    },
+    "unverified": {
+      "count": 12,
+      "rate": 0.12,
+      "on_problems": 3
+    },
+    "most_common": {
+      "answer": "pass",
+      "count": 54,
+      "accuracy": 0.54,
+      "precision": null,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    "flag_everything_f1": 0.6301369863013698,
+    "check": "spec_deviation",
+    "dataset": "code_benchmark.jsonl",
+    "dataset_size": 200,
+    "sample_size": 100,
+    "sample_seed": 42,
+    "model": "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)",
+    "prompt_version": "v4",
+    "max_answer_tokens": 1000,
+    "cut_off": 10,
+    "date": "2026-12-29"
+  }
+}

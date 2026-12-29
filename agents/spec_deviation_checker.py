@@ -35,14 +35,17 @@ Design decisions worth defending in an interview:
   an LLM's opinion about code correctness is not, and conflating the two
   would understate how much more reliable execution-based checking is.
 
-- Executing generated code is a REAL safety consideration, not just an
-  implementation detail. This function only executes the SPECIFIC function
-  under test, called with SPECIFIC, known test inputs -- never the whole
-  file blindly, and never with attacker-controlled or unbounded input. A
-  production version of this would need a proper sandbox (subprocess with
-  resource/time limits, or a container) rather than running in-process;
-  this version runs in-process for simplicity and states that limitation
-  explicitly rather than pretending it doesn't exist.
+- Executing generated code is a REAL safety consideration. It only ever runs
+  in the sandbox container (see sandbox/client.py): no network, read-only
+  filesystem, no host environment, and time and memory limits. If the sandbox
+  is unavailable, the code is not run, and the result says so.
+
+- LLM judgment is a fallback for that case too, and its reason then says that
+  the tests were not run. If the LLM is also unavailable, the result is
+  "uncertain", never a guess.
+
+- The judge reads the spec itself, not the parsed criteria: parsing can lose
+  details, and skipping it saves an LLM call.
 
 - Verdict is 3-state again: PASS (test succeeded, or LLM judges it
   plausibly correct), FAIL (test failed, or LLM identifies a clear logic
@@ -51,14 +54,16 @@ Design decisions worth defending in an interview:
 """
 
 from dataclasses import dataclass
-from typing import List, Optional, Callable, Any
-import json
+from typing import List, Optional, Any
+import ast
+import re
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import GEMINI_API_KEY, MODEL_NAME, PROMPT_VERSION
-from agents.spec_parser import ParsedSpec, _extract_text
+import config
+from sandbox import client as sandbox
+from sandbox.client import SandboxUnavailable
+from services.llm import TEXT, LLMBadOutput, LLMError, ask_json, object_schema, problem_with
 from agents.code_analyzer import FunctionInfo
 
 
@@ -77,7 +82,9 @@ class DeviationCheckResult:
     verdict: str            # "pass" | "fail" | "uncertain"
     method: str              # "test_execution" | "llm_judge"
     reason: str
-    prompt_version: str = PROMPT_VERSION
+    prompt_version: str = config.version_of("spec_deviation")
+    line: int = 0
+    error: Optional[str] = None  # set when the check could not run at all
 
 
 def run_test_execution(
@@ -86,72 +93,28 @@ def run_test_execution(
     test_cases: List[TestCase],
 ) -> Optional[DeviationCheckResult]:
     """
-    Actually execute the function against known test cases, IN-PROCESS.
+    Run the function against its test cases in the sandbox.
 
-    Returns None if no test cases exist for this function (caller should
-    fall back to the LLM-judge path in that case) or if the function
-    couldn't be extracted/executed at all (treated as a FAIL -- broken
-    code is a real deviation, not something to silently skip).
-
-    SAFETY NOTE (explicit, not hidden): this executes generated code
-    in-process with exec(). This is acceptable ONLY because: (1) inputs
-    are fixed, known test values defined in this codebase, never
-    user/attacker-supplied; (2) it's a personal portfolio/dev-tool context,
-    not a multi-tenant production service. A production version handling
-    untrusted code would need a real sandbox -- subprocess isolation with
-    strict resource/time limits, or a container -- not in-process exec().
-    This tradeoff is deliberate and should be stated plainly if asked, not
-    glossed over.
+    Returns None if there are no test cases for this function, so the caller
+    can fall back to the LLM judge. Code that cannot be loaded, hangs or
+    exceeds its memory limit is a FAIL: broken code is a real deviation, not
+    something to skip. Raises SandboxUnavailable if nothing could be run.
     """
-    relevant_cases = [tc for tc in test_cases if tc.function_name == function_name]
-    if not relevant_cases:
+    cases = [tc for tc in test_cases if tc.function_name == function_name]
+    if not cases:
         return None
 
-    namespace: dict = {}
-    try:
-        exec(code_text, namespace)  # noqa: S102 -- see safety note above
-    except Exception as e:
-        return DeviationCheckResult(
-            function_name=function_name,
-            verdict="fail",
-            method="test_execution",
-            reason=f"Code failed to execute at all: {e}",
-        )
-
-    func = namespace.get(function_name)
-    if func is None or not callable(func):
-        return DeviationCheckResult(
-            function_name=function_name,
-            verdict="fail",
-            method="test_execution",
-            reason=f"Function '{function_name}' not found or not callable after exec",
-        )
-
-    failures = []
-    for tc in relevant_cases:
-        try:
-            actual = func(*tc.args, **tc.kwargs)
-            if actual != tc.expected_output:
-                failures.append(
-                    f"input={tc.args}{tc.kwargs} -> expected {tc.expected_output!r}, got {actual!r}"
-                )
-        except Exception as e:
-            failures.append(f"input={tc.args}{tc.kwargs} -> raised {e!r}")
-
-    if failures:
-        return DeviationCheckResult(
-            function_name=function_name,
-            verdict="fail",
-            method="test_execution",
-            reason=f"{len(failures)}/{len(relevant_cases)} test case(s) failed: " + "; ".join(failures),
-        )
-
-    return DeviationCheckResult(
-        function_name=function_name,
-        verdict="pass",
-        method="test_execution",
-        reason=f"All {len(relevant_cases)} test case(s) passed.",
+    outcome = sandbox.run_function(
+        code_text, function_name, [(tc.args, tc.kwargs, tc.expected_output) for tc in cases]
     )
+    if "error" in outcome:
+        verdict, reason = "fail", outcome["error"]
+    elif outcome["failures"]:
+        verdict = "fail"
+        reason = f"{len(outcome['failures'])}/{len(cases)} test case(s) failed: " + "; ".join(outcome["failures"])
+    else:
+        verdict, reason = "pass", f"All {len(cases)} test case(s) passed."
+    return DeviationCheckResult(function_name, verdict, "test_execution", reason)
 
 
 LLM_JUDGE_PROMPT = ChatPromptTemplate.from_messages([
@@ -168,53 +131,43 @@ wrong operation) that would produce incorrect results
 
 Respond ONLY with valid JSON, no markdown fences, no preamble, in this exact shape:
 {{"function_name": "...", "verdict": "pass", "reason": "..."}}"""),
-    ("human", """SPEC CRITERIA:
-{criteria_list}
+    ("human", """ORIGINAL SPEC:
+{raw_spec}
 
 FUNCTION UNDER REVIEW:
-{function_code}"""),
+{function_code}
+
+OTHER CODE IT USES:
+{context}"""),
 ])
 
 
 def run_llm_judge(
     function_name: str,
     function_source: str,
-    parsed_spec: ParsedSpec,
+    raw_spec: str,
+    context: str = "",
 ) -> DeviationCheckResult:
     """LLM-judgment fallback when no test cases exist for a function."""
-    llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=GEMINI_API_KEY, temperature=0)
-
-    criteria_text = "\n".join(f"- [{c.kind}] {c.description}" for c in parsed_spec.criteria)
-
-    chain = LLM_JUDGE_PROMPT | llm
-    response = chain.invoke({"criteria_list": criteria_text, "function_code": function_source})
-
-    response_text = _extract_text(response.content)
-    cleaned = response_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.split("```")[1]
-        if cleaned.startswith("json"):
-            cleaned = cleaned[4:]
-        cleaned = cleaned.strip()
-
+    schema = object_schema(function_name={"const": function_name},
+                           verdict={"enum": ["pass", "fail", "uncertain"]}, reason=TEXT)
     try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError:
-        return DeviationCheckResult(
-            function_name=function_name, verdict="uncertain", method="llm_judge",
-            reason="Judge response was not valid JSON -- treated as uncertain rather than guessed.",
-        )
+        parsed = ask_json(LLM_JUDGE_PROMPT, {
+            "raw_spec": raw_spec,
+            "function_code": function_source,
+            "context": context or "(none)",
+        }, task="spec_deviation_checker", max_tokens=config.SPEC_DEVIATION_MAX_TOKENS, schema=schema)
+        if problem := problem_with(parsed, schema):
+            raise LLMBadOutput(f"The model's answer cannot be used: {problem}")
+    except LLMError as e:
+        return DeviationCheckResult(function_name, "uncertain", "llm_judge",
+                                    f"Not judged: {e}", error=str(e))
 
-    return DeviationCheckResult(
-        function_name=function_name,
-        verdict=parsed.get("verdict", "uncertain"),
-        method="llm_judge",
-        reason=parsed.get("reason", ""),
-    )
+    return DeviationCheckResult(function_name, parsed["verdict"], "llm_judge", str(parsed["reason"]))
 
 
 def check_spec_deviation(
-    parsed_spec: ParsedSpec,
+    raw_spec: str,
     functions: List[FunctionInfo],
     code_text: str,
     test_cases: Optional[List[TestCase]] = None,
@@ -240,8 +193,8 @@ def check_spec_deviation(
     "does the function that WAS requested behave correctly," not "does
     every function in the file individually satisfy the whole spec."
 
-    A function is considered "requested" if its name is explicitly
-    mentioned in the raw spec text -- a simple, explainable heuristic
+    A function is considered "requested" if its name is mentioned as a
+    whole identifier in the raw spec text -- a simple, explainable heuristic
     (not a guarantee) that intentionally errs toward under-checking rather
     than over-flagging legitimate helpers.
     """
@@ -250,55 +203,98 @@ def check_spec_deviation(
 
     requested_functions = [
         f for f in functions
-        if f.name.lower() in parsed_spec.raw_spec.lower()
+        if _is_requested(f.name, raw_spec)
     ]
 
     for f in requested_functions:
-        test_result = run_test_execution(f.name, code_text, test_cases)
-        if test_result is not None:
-            results.append(test_result)
-            continue
+        # Test execution looks functions up by name at the top level of the
+        # file, so methods and nested functions go to the judge instead of
+        # being reported as "not found".
+        result, not_run = None, None
+        if f.qualname == f.name:
+            try:
+                result = run_test_execution(f.name, code_text, test_cases)
+            except SandboxUnavailable as e:
+                not_run = str(e)
 
-        # No test cases for this function -- fall back to LLM judgment,
-        # extracting just this function's source to keep the judge focused.
-        func_source = _extract_function_source(code_text, f.name)
-        results.append(run_llm_judge(f.name, func_source, parsed_spec))
+        if result is None:
+            # No test cases, or no sandbox to run them in -- fall back to LLM
+            # judgment, with just this function's source to keep it focused.
+            func_source = _extract_function_source(code_text, f.qualname)
+            result = run_llm_judge(f.qualname, func_source, raw_spec, _used_code(code_text, f.qualname, func_source))
+            if not_run:
+                result.reason = f"Test cases were not run ({not_run}). {result.reason}"
+        result.line = f.line_number
+        results.append(result)
 
     return results
 
 
-def _extract_function_source(code_text: str, function_name: str) -> str:
-    """
-    Pull out just one function's source text for a focused LLM-judge prompt,
-    rather than sending the whole file (keeps the judge's attention on the
-    relevant function, reduces token cost).
+def _is_requested(function_name: str, raw_spec: str) -> bool:
+    """True if the spec mentions the name as a whole identifier, so `get` does
+    not match "target" and `add` does not match `add_all`."""
+    return re.search(rf"(?<!\w){re.escape(function_name)}(?!\w)", raw_spec, re.IGNORECASE) is not None
 
-    Simple line-based extraction using indentation -- not a full AST-based
-    extraction, so it can be fooled by unusual formatting. Good enough for
-    this checker's purpose (focus, not perfect isolation); the LLM still
-    sees valid Python either way.
-    """
-    lines = code_text.splitlines()
-    start = None
-    for i, line in enumerate(lines):
-        if line.strip().startswith(f"def {function_name}("):
-            start = i
+
+def _used_code(code_text: str, qualname: str, function_source: str) -> str:
+    """The imports, constants, helpers and classes a function relies on,
+    directly or through other helpers. Without them the judge has to guess."""
+    own_top_level = qualname.split(".")[0]
+    remaining = [n for n in ast.parse(code_text).body
+                 if not (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == own_top_level)]
+
+    def defined(node):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return {(a.asname or a.name).split(".")[0] for a in node.names}
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return {node.name}
+        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+
+    text, used = function_source, []
+    if "." in qualname:  # a method: the rest of its class matters
+        text += own_top_level
+    while True:
+        words = set(re.findall(r"\w+", text))
+        found = [n for n in remaining if n not in used and defined(n) & words]
+        if not found:
             break
-    if start is None:
+        used += found
+        text += "\n".join(ast.unparse(n) for n in found)
+    return "\n\n".join(ast.get_source_segment(code_text, n) for n in remaining if n in used)
+
+
+def _extract_function_source(code_text: str, qualname: str) -> str:
+    """
+    Pull out just one function's source text (decorators included) for a
+    focused LLM-judge prompt, rather than sending the whole file.
+
+    `qualname` is a dotted path such as "fetch" or "Stack.push". Uses the AST,
+    so async functions, methods, and multi-line strings are handled properly.
+    """
+    def find(body, path):
+        found = None
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name == path[0]:
+                    match = node if len(path) == 1 else find(node.body, path[1:])
+                    found = match or found  # a later definition replaces an earlier one
+            else:  # definitions can sit inside if/try/with blocks
+                nested = [c for c in ast.iter_child_nodes(node) if isinstance(c, (ast.stmt, ast.excepthandler))]
+                found = (find(nested, path) if nested else None) or found
+        return found
+
+    node = find(ast.parse(code_text).body, qualname.split("."))
+    if node is None:
         return code_text  # fallback: just send everything
 
-    end = len(lines)
-    for i in range(start + 1, len(lines)):
-        if lines[i].strip() and not lines[i].startswith((" ", "\t")):
-            end = i
-            break
-
-    return "\n".join(lines[start:end])
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    lines = code_text.splitlines()[start - 1:node.end_lineno]
+    indent = node.col_offset
+    return "\n".join(line[indent:] if line[:indent].isspace() else line for line in lines)
 
 
 if __name__ == "__main__":
     # Quick manual test -- run `python -m agents.spec_deviation_checker`
-    from agents.spec_parser import parse_spec
     from agents.code_analyzer import analyze_code
 
     sample_spec_text = (
@@ -313,7 +309,6 @@ def is_even(n: int) -> bool:
     return n % 2 == 1
 '''
 
-    parsed = parse_spec(sample_spec_text)
     analysis = analyze_code(sample_code)
 
     # Real test cases -- this should be caught by TEST EXECUTION, not LLM judgment
@@ -322,6 +317,6 @@ def is_even(n: int) -> bool:
         TestCase(function_name="is_even", args=(7,), kwargs={}, expected_output=False),
     ]
 
-    results = check_spec_deviation(parsed, analysis.functions, sample_code, test_cases)
+    results = check_spec_deviation(sample_spec_text, analysis.functions, sample_code, test_cases)
     for r in results:
         print(f"[{r.verdict.upper()}] {r.function_name} (via {r.method}) -- {r.reason}")

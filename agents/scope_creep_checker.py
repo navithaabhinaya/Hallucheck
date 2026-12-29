@@ -40,13 +40,12 @@ Design decisions worth being able to defend in an interview:
 
 from dataclasses import dataclass
 from typing import List
-import json
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import GEMINI_API_KEY, MODEL_NAME, PROMPT_VERSION
-from agents.spec_parser import ParsedSpec, _extract_text
+from config import PROMPT_VERSION
+from services.llm import TEXT, ask_json, entries, object_schema, problem_with, tuple_schema
+from agents.spec_parser import ParsedSpec
 from agents.code_analyzer import FunctionInfo
 
 
@@ -56,6 +55,7 @@ class ScopeCheckResult:
     verdict: str          # "in_scope" | "scope_creep" | "uncertain"
     justification: str
     prompt_version: str = PROMPT_VERSION
+    line: int = 0
 
 
 def _normalize_function_name(name: str) -> str:
@@ -112,6 +112,11 @@ FUNCTIONS FOUND IN CODE:
 ])
 
 
+def _answer_schema(function_name: str) -> dict:
+    return object_schema(function_name={"const": function_name},
+                         verdict={"enum": ["in_scope", "scope_creep", "uncertain"]}, justification=TEXT)
+
+
 def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) -> List[ScopeCheckResult]:
     """
     Judge each function against the spec's criteria to detect scope creep.
@@ -122,48 +127,35 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
     if not functions:
         return []
 
-    llm = ChatGoogleGenerativeAI(
-        model=MODEL_NAME,
-        google_api_key=GEMINI_API_KEY,
-        temperature=0,  # deterministic judgment, not creative variation
-    )
-
     criteria_text = "\n".join(f"- [{c.kind}] {c.description}" for c in parsed_spec.criteria)
     functions_text = "\n".join(
-        f"- {f.name}({', '.join(f.args)})" + (f" -- docstring: {f.docstring}" if f.docstring else "")
+        f"- {f.qualname}({', '.join(f.args)})" + (f" -- docstring: {f.docstring}" if f.docstring else "")
         for f in functions
     )
 
-    chain = SCOPE_CHECK_PROMPT | llm
-    response = chain.invoke({
+    parsed = ask_json(SCOPE_CHECK_PROMPT, {
         "raw_spec": parsed_spec.raw_spec,
         "criteria_list": criteria_text,
         "function_list": functions_text,
-    })
+    }, task="scope_creep_checker", schema=object_schema(
+        results=tuple_schema([_answer_schema(f.qualname) for f in functions])))
 
-    try:
-        response_text = _extract_text(response.content)
-        cleaned = response_text.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("```")[1]
-            if cleaned.startswith("json"):
-                cleaned = cleaned[4:]
-            cleaned = cleaned.strip()
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError as e:
-        raise ValueError(
-            f"Scope checker returned non-JSON output, likely needs prompt tuning. "
-            f"Raw output: {response_text[:200]}"
-        ) from e
+    # Methods are listed as "Class.method"; accept a bare "method" back when
+    # only one listed function has that name.
+    bare_names = [f.name for f in functions]
+    qualnames = {f.name: f.qualname for f in functions if bare_names.count(f.name) == 1}
 
-    result_objects = [
-        ScopeCheckResult(
-            function_name=_normalize_function_name(r["function_name"]),
-            verdict=r["verdict"],
-            justification=r["justification"],
-        )
-        for r in parsed["results"]
-    ]
+    known = {f.qualname for f in functions}
+    result_objects = []
+    for r in entries(parsed, "results"):
+        name = _normalize_function_name(str(r.get("function_name"))) if isinstance(r, dict) else ""
+        name = qualnames.get(name, name)
+        if name not in known:
+            continue  # no name, or a function that is not in the code
+        if problem := problem_with(r, _answer_schema(name)):
+            result_objects.append(ScopeCheckResult(name, "uncertain", f"The model's answer cannot be used: {problem}"))
+        else:
+            result_objects.append(ScopeCheckResult(name, r["verdict"], str(r["justification"])))
 
     # Safeguard: even with an explicit completeness instruction, an LLM can
     # still omit a function from its response. Never let that function
@@ -177,10 +169,10 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
     # producing spurious duplicate UNCERTAIN entries alongside the real ones.
     returned_names = {r.function_name for r in result_objects}
     for f in functions:
-        if f.name not in returned_names:
+        if f.qualname not in returned_names:
             result_objects.append(
                 ScopeCheckResult(
-                    function_name=f.name,
+                    function_name=f.qualname,
                     verdict="uncertain",
                     justification="Checker's LLM response omitted this function -- "
                                    "no verdict was returned, treated as uncertain "
@@ -188,6 +180,9 @@ def check_scope_creep(parsed_spec: ParsedSpec, functions: List[FunctionInfo]) ->
                 )
             )
 
+    lines = {f.qualname: f.line_number for f in functions}
+    for result in result_objects:
+        result.line = lines[result.function_name]
     return result_objects
 
 

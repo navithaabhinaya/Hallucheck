@@ -1,0 +1,58 @@
+{
+  "total": 100,
+  "correct": 57,
+  "accuracy": 0.57,
+  "precision": 0.6730769230769231,
+  "recall": 0.7608695652173914,
+  "f1": 0.7142857142857143,
+  "true_positives": 35,
+  "false_positives": 17,
+  "false_negatives": 11,
+  "ci95": {
+    "accuracy": [
+      0.4721521169586435,
+      0.6626686099947162
+    ],
+    "precision": [
+      0.5375593513988891,
+      0.7847809826889593
+    ],
+    "recall": [
+      0.6206458383088198,
+      0.860879634388686
+    ],
+    "f1": [
+      0.6067415730337079,
+      0.8099173553719008
+    ]
+  },
+  "unverified": {
+    "count": 21,
+    "rate": 0.21,
+    "on_problems": 6
+  },
+  "most_common": {
+    "answer": "pass",
+    "count": 54,
+    "accuracy": 0.54,
+    "precision": null,
+    "recall": 0.0,
+    "f1": 0.0
+  },
+  "flag_everything_f1": 0.6301369863013698,
+  "check": "spec_deviation",
+  "dataset": "code_benchmark.jsonl",
+  "dataset_size": 200,
+  "sample_size": 100,
+  "sample_seed": 42,
+  "model": "ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)",
+  "prompt_version": "v3",
+  "max_answer_tokens": 300,
+  "cut_off": 19,
+  "date": "2026-12-29",
+  "cut_off_verdicts": {
+    "fail_on_correct_code": 14,
+    "fail_on_wrong_code": 4,
+    "uncertain": 1
+  }
+}

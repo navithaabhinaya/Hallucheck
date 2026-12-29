@@ -21,7 +21,7 @@ Design decisions worth defending in an interview:
   (scope_creep, spec_deviation) have DIFFERENT thresholds. The deterministic
   check should essentially always be at or near 100% -- any drop is a real
   regression, not noise. The LLM-judgment checks have documented run-to-run
-  variance (see TROUBLESHOOTING.md #15), so their thresholds are set lower
+  variance even at temperature 0, so their thresholds are set lower
   and more conservatively, to avoid the gate flapping purely due to LLM
   sampling variance rather than an actual code regression.
 
@@ -30,9 +30,11 @@ Design decisions worth defending in an interview:
   tier: 20 requests/day). Running this on EVERY push would burn quota fast
   and could make CI flaky simply from hitting rate limits. The workflow is
   deliberately scoped to run the fast, deterministic check on every push,
-  and the full LLM-based gate only on manual trigger or a scheduled cadence.
+  and the full LLM-based gate only when started by hand.
+  Even then, --full keeps to the "core" golden cases so that it fits the free
+  quota; --all-cases runs the whole set when there is quota for it.
 
-- IMPORT ROBUSTNESS (fixed after a real CI failure -- see TROUBLESHOOTING.md):
+- IMPORT ROBUSTNESS (fixed after a real CI failure):
   this file inserts the project root onto sys.path explicitly, rather than
   relying on the caller to invoke it as `python -m eval.regression_gate`.
   When GitHub Actions ran `python eval/regression_gate.py` directly (a file
@@ -62,7 +64,7 @@ THRESHOLDS = {
 }
 
 
-def run_gate(include_llm_checks: bool = True) -> bool:
+def run_gate(include_llm_checks: bool = True, all_cases: bool = False, use_mlflow: bool = False) -> bool:
     """
     Run the regression gate. Returns True if all checks pass their
     thresholds, False if any fail.
@@ -71,49 +73,48 @@ def run_gate(include_llm_checks: bool = True) -> bool:
     (scope_creep, spec_deviation) -- used for the fast, quota-free,
     every-push CI path. The fabricated_api check always runs, since it's
     fully deterministic and costs no API quota.
+
+    all_cases=True runs the LLM checks on every golden case instead of the
+    few "core" ones. use_mlflow=True logs each check's results to MLflow.
     """
-    results = {}
     passed = True
 
     print("=" * 60)
     print("HALLUCHECK REGRESSION GATE")
     print("=" * 60)
 
+    def report(title, results, threshold):
+        nonlocal passed
+        ok = results["accuracy"] >= threshold
+        passed = passed and ok
+        print_results(title, results)
+        print(f"  {title}: {results['accuracy']:.2%} (threshold: {threshold:.2%}) "
+              f"-- {'PASS' if ok else 'FAIL'}")
+
     # Fabricated API check -- always runs, deterministic, no API cost
-    from eval.scorer import run_scorer as run_fabricated_api_scorer
-    fab_results = run_fabricated_api_scorer()
-    fab_score = fab_results["accuracy"]
-    results["fabricated_api_accuracy"] = fab_score
-    fab_pass = fab_score >= THRESHOLDS["fabricated_api_accuracy"]
-    passed = passed and fab_pass
-    print(f"\nFabricated API Check: {fab_score:.2%} "
-          f"(threshold: {THRESHOLDS['fabricated_api_accuracy']:.2%}) "
-          f"-- {'PASS' if fab_pass else 'FAIL'}")
+    from eval import scorer
+    from eval.metrics import print_results
+    results = scorer.run_scorer()
+    report("Fabricated API Check", results, THRESHOLDS["fabricated_api_accuracy"])
+    if use_mlflow:
+        scorer.log_to_mlflow(results)
 
     if include_llm_checks:
-        from eval.scorer_scope_creep import run_scorer as run_scope_creep_scorer
-        scope_results = run_scope_creep_scorer()
-        scope_score = scope_results["accuracy"]
-        results["scope_creep_accuracy"] = scope_score
-        scope_pass = scope_score >= THRESHOLDS["scope_creep_accuracy"]
-        passed = passed and scope_pass
-        print(f"Scope Creep Check: {scope_score:.2%} "
-              f"(threshold: {THRESHOLDS['scope_creep_accuracy']:.2%}) "
-              f"-- {'PASS' if scope_pass else 'FAIL'}")
+        from eval import scorer_scope_creep, scorer_spec_deviation
 
-        from eval.scorer_spec_deviation import run_scorer as run_spec_deviation_scorer
-        dev_results = run_spec_deviation_scorer()
-        dev_score = dev_results["accuracy"]
-        results["spec_deviation_accuracy"] = dev_score
-        dev_pass = dev_score >= THRESHOLDS["spec_deviation_accuracy"]
-        passed = passed and dev_pass
-        print(f"Spec Deviation Check: {dev_score:.2%} "
-              f"(threshold: {THRESHOLDS['spec_deviation_accuracy']:.2%}) "
-              f"-- {'PASS' if dev_pass else 'FAIL'}")
+        results = scorer_scope_creep.run_scorer(core_only=not all_cases)
+        report("Scope Creep Check", results, THRESHOLDS["scope_creep_accuracy"])
+        if use_mlflow:
+            scorer_scope_creep.log_to_mlflow(results)
 
-        if dev_results.get("scoping_violations"):
-            print(f"\nWARNING: {len(dev_results['scoping_violations'])} scoping "
-                  f"violation(s) detected (see TROUBLESHOOTING.md #17)")
+        results = scorer_spec_deviation.run_scorer(core_only=not all_cases)
+        report("Spec Deviation Check", results, THRESHOLDS["spec_deviation_accuracy"])
+        if use_mlflow:
+            scorer_spec_deviation.log_to_mlflow(results)
+
+        if results["scoping_violations"]:
+            print(f"\nWARNING: {len(results['scoping_violations'])} scoping "
+                  f"violation(s) detected: the check judged a function the spec did not ask for")
             passed = False
     else:
         print("\n(Skipping LLM-based checks -- fast/quota-free mode. "
@@ -127,6 +128,14 @@ def run_gate(include_llm_checks: bool = True) -> bool:
 
 
 if __name__ == "__main__":
-    fast_mode = "--full" not in sys.argv
-    success = run_gate(include_llm_checks=not fast_mode)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="HalluCheck regression gate")
+    parser.add_argument("--full", action="store_true", help="also run the LLM-based checks (uses Gemini quota)")
+    parser.add_argument("--all-cases", action="store_true",
+                        help="with --full: every golden case, not just the core ones (about 70 LLM calls)")
+    parser.add_argument("--mlflow", action="store_true", help="log the results to MLflow")
+    args = parser.parse_args()
+
+    success = run_gate(include_llm_checks=args.full, all_cases=args.all_cases, use_mlflow=args.mlflow)
     sys.exit(0 if success else 1)
