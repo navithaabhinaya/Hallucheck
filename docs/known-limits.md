@@ -40,6 +40,10 @@
   that a reference is fake.
 - A cited web page is checked for existence only, not for what it says.
 
+## User interface
+- Code runs opened from History have no fix prompt. The app does not store the
+  spec and code.
+
 ## Installation
 - `pip install .` adds modules with general names (`agents`, `api`, `services`).
   Use a separate virtual environment.

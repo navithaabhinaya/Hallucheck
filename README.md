@@ -170,7 +170,9 @@ https://aclanthology.org/2026.findings-acl.2143/
 with code samples from
 [Collu-Bench](https://huggingface.co/datasets/lt-asset/collu-bench)
 (BSD-3-Clause-Clear). Our subset: 200 Python samples, 100 correct, 100 wrong,
-one per task, seed 42, only rows whose label agreed with their tests. The
+one per task, seed 42, only rows whose label agreed with their tests. The tasks
+come from [MBPP](https://github.com/google-research/google-research/tree/master/mbpp)
+(CC BY 4.0) and [HumanEval](https://github.com/openai/human-eval) (MIT). The
 claims score uses [RAGTruth](https://github.com/ParticleMedia/RAGTruth) (MIT),
 and the false-alarm test
 [HumanEvalPack](https://huggingface.co/datasets/bigcode/humanevalpack) (MIT).

@@ -76,5 +76,4 @@ The cost: a claim that shares no word with the source finds nothing.
 **Local means local.** The API listens on 127.0.0.1 and refuses requests from
 other origins and host names, because any website open in your browser could
 otherwise send it requests. URL checks refuse private addresses, also after a
-redirect. An uploaded file is deleted once its text is read. Runs do not store
-the spec and code, so a code run opened from History has no "Copy fix prompt".
+redirect. An uploaded file is deleted once its text is read.
