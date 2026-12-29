@@ -33,7 +33,7 @@ ORDER = ("fail", "unsupported", "unverified", "pass")
 
 @dataclass
 class Location:
-    line: Optional[int] = None    # code: line number
+    line: Optional[int] = None    # code or pasted source: line number
     page: Optional[int] = None    # document: page number, if it has pages
     start: Optional[int] = None   # document: character range, on that page
     end: Optional[int] = None
@@ -92,9 +92,16 @@ def from_code(state: dict) -> List[Finding]:
 
 
 def from_claims(state: dict) -> List[Finding]:
+    source = state["source"]
+
+    def line(r):
+        if source is None or not source.by_line or r.source_start is None:
+            return None
+        return source.text.count("\n", 0, r.source_start) + 1
+
     return _sorted([
         _finding("claims", r.claim, r.verdict, r.reason, r.method, r.quote or r.passage,
-                 Location(page=r.page, start=r.source_start, end=r.source_end))
+                 Location(line=line(r), page=r.page, start=r.source_start, end=r.source_end))
         for r in state["results"]
     ])
 

@@ -8,11 +8,16 @@ own computer, with a web UI, a command line and a CI mode.
 | You give it | It checks |
 |---|---|
 | **Code** and the spec it was written for | Fabricated APIs: do the imports and library calls exist?<br>Scope: is there anything the spec did not ask for?<br>Spec deviation: does the code do what the spec says? |
-| **Text** and, if you have one, its source document | Claims: does the source back each statement?<br>Citations: do the references exist, with these authors, title and year? |
+| **Text** and, if you have one, its source (a file or pasted text) | Claims: does the source back each statement?<br>Citations: do the references exist, with these authors, title and year? |
 
 Every finding shows how it was reached (a lookup, a test run or an AI
 judgment) and the evidence for it. What could not be checked is "unverified",
 never "fine" and never "fake".
+
+**Copy fix prompt** puts the problems found, with their evidence, into a prompt
+for the AI that wrote the code or text. It is a fixed template, so no model can
+add anything to it. AI judgments are marked "please check", and unverified items
+are only counted. Read it before you use it: it is only as right as the findings.
 
 ## Setup
 

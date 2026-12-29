@@ -71,6 +71,37 @@ def test_claims_with_an_uploaded_source(client, llm):
                                        files={"source": ("s.txt", b"The bridge opened in 1932.")}))
     [finding] = run["findings"]
     assert (finding["verdict"], finding["evidence"]) == ("fail", "opened in 1932")
+    assert finding["location"]["line"] is None  # only pasted text is shown by line
+
+
+def paste(client, source: bytes):
+    return client.post("/checks/claims", data={"text": "The bridge opened in 1950.", "source_pasted": "true"},
+                       files={"source": ("pasted.txt", source)})
+
+
+def test_a_pasted_source_gives_line_numbers(client, llm):
+    llm.replies["claim_judge"] = json.dumps({"results": [
+        {"id": 1, "verdict": "contradicted", "quote": "opened in 1932", "reason": "wrong year"}]})
+    run = finished(client, paste(client, "The bridgé.\n\nThe bridge\nopened in 1932.".encode()))
+    [finding] = run["findings"]
+    assert (finding["verdict"], finding["evidence"]) == ("fail", "opened in 1932")
+    assert (finding["location"]["line"], finding["location"]["page"]) == (4, None)
+
+
+@pytest.mark.parametrize("source", [b"", b" \n\t\n ", "\u00a0\n".encode()])
+def test_a_blank_pasted_source_is_no_source(client, source):
+    run = finished(client, paste(client, source))
+    assert "No source document was given" in run["findings"][0]["reason"]
+    assert run["model"] is None and run["llm_calls"] == 0
+
+
+def test_a_pasted_source_has_the_size_limit_of_a_file(client, monkeypatch):
+    # Over 1 MB, where a plain form field would already be refused.
+    large = finished(client, paste(client, b"Penguins eat krill.\n" * 60_000))
+    assert large["status"] == "done"
+    monkeypatch.setattr("config.MAX_UPLOAD_BYTES", 2**20)
+    response = paste(client, b"x" * (2**20 + 1))
+    assert response.status_code == 422 and "pasted source is larger than 1 MB" in response.json()["detail"]
 
 
 def test_claims_without_a_source_use_no_model(client):

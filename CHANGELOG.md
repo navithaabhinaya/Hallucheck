@@ -4,8 +4,9 @@
 
 ### Added
 - Web UI for code and documents, with history, agent trace, evaluations and settings
-- Claims check: compares AI-written text with a PDF, DOCX, TXT or MD source
+- Claims check: compares AI-written text with a PDF, DOCX, TXT or MD source, or with pasted text
 - Citations check: DOIs, arXiv IDs, URLs and titled references
+- "Copy fix prompt" button that turns the findings into a prompt, without a model
 - Local API with background runs and partial results
 - Sandbox that runs test cases in a container without network access
 - Groq and Ollama as alternatives to Gemini

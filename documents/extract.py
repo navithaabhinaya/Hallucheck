@@ -1,5 +1,6 @@
 """
-Turns an uploaded PDF, DOCX, TXT or MD file into plain text, page by page.
+Turns an uploaded PDF, DOCX, TXT or MD file, or pasted text, into plain text,
+page by page.
 
 The file's bytes stay in memory and are never written to disk by HalluCheck.
 """
@@ -8,7 +9,7 @@ import io
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import PurePath
-from typing import List
+from typing import List, Optional
 
 import config
 
@@ -25,6 +26,7 @@ class Document:
     name: str
     pages: List[str] = field(default_factory=list)  # TXT, MD and DOCX have one "page"
     paged: bool = False                              # True if page numbers mean something
+    by_line: bool = False                            # True if evidence is found by line number
 
     @property
     def text(self) -> str:
@@ -46,6 +48,14 @@ def extract(name: str, content: bytes) -> Document:
             if extension == ".pdf" else "The document is empty."
         )
     return document
+
+
+def pasted(content: bytes) -> Optional[Document]:
+    """Pasted source text, with the same size limit as a file. Blank means no source."""
+    if len(content) > config.MAX_UPLOAD_BYTES:
+        raise DocumentError(f"The pasted source is larger than {config.MAX_UPLOAD_BYTES // 2**20} MB.")
+    document = Document("Pasted text", _text(content), by_line=True)
+    return document if document.text.strip() else None
 
 
 def _pdf(content: bytes) -> List[str]:

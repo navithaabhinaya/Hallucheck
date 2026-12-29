@@ -12,6 +12,7 @@ const PATHS: Record<string, ReactNode> = {
   route: <><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M8 19h7a4 4 0 0 0 0-8H9a3 3 0 0 1 0-6h7" /></>,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
   download: <path d="M12 4v11M7 11l5 5 5-5M4 20h16" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="1.5" /><path d="M5 15H4V4h11v1" /></>,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   agents: <><circle cx="9" cy="8" r="3" /><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5.5a3 3 0 0 1 0 5.5M18 14.5c2 .8 3 2.6 3 5.5" /></>,

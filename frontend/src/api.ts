@@ -113,10 +113,14 @@ const json = (body: unknown): RequestInit => ({
 export const api = {
   checkCode: (body: { spec: string; code: string; test_cases: unknown[]; checks: CodeCheck[] }) =>
     request<{ run_id: string }>('/checks/code', json(body)),
-  checkClaims: (text: string, source: File | null) => {
+  checkClaims: (text: string, source: File | string | null) => {
     const form = new FormData()
     form.set('text', text)
-    if (source) form.set('source', source)
+    // Pasted text travels as a file part too, because form fields have a much lower size limit.
+    if (typeof source === 'string') {
+      form.set('source', new File([source], 'pasted.txt', { type: 'text/plain' }))
+      form.set('source_pasted', 'true')
+    } else if (source) form.set('source', source)
     return request<{ run_id: string }>('/checks/claims', { method: 'POST', body: form })
   },
   checkCitations: (text: string) => request<{ run_id: string }>('/checks/citations', json({ text })),

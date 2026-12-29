@@ -30,5 +30,6 @@ export const DOCUMENT_EXAMPLE = {
 
 References
 LeCun, Y., Bengio, Y., & Hinton, G. (2009). Deep learning. Nature. https://doi.org/10.1038/nature14539`,
+  sourceText: SOURCE,
   source: () => new File([SOURCE], 'marrow-bridge.txt', { type: 'text/plain' }),
 }

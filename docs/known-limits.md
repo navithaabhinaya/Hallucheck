@@ -34,6 +34,7 @@
   can cut a sentence in two.
 - Passages are found by shared words. A claim that says the same in entirely
   different words can come out as unsupported.
+- Evidence has page numbers for PDFs and line numbers for pasted text. Other files have neither.
 - With no source, every claim is unverified. HalluCheck does not search the web.
 - Crossref and arXiv do not know every publication. "Not found" is not proof
   that a reference is fake.

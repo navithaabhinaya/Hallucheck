@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
 import type { Finding, Run, Verdict } from '../api'
+import { fixPrompt, type CodeInput } from '../fixPrompt'
 import { Icon, VerdictIcon } from '../icons'
 import { CHECKS, isActive, METHODS, seconds, stepName, VERDICTS, verdictWord } from '../labels'
 import { EvidenceDrawer } from './EvidenceDrawer'
@@ -123,12 +124,25 @@ function download(runs: Run[]) {
   URL.revokeObjectURL(url)
 }
 
-export function Results({ runs, code, onRetry }: { runs: Run[]; code?: string; onRetry?: () => void }) {
+function CopyFixPrompt({ prompt }: { prompt: string }) {
+  const [message, setMessage] = useState('')
+  const copy = () => navigator.clipboard.writeText(prompt)
+    .then(() => setMessage('Copied'), () => setMessage('The browser did not allow copying'))
+  return (
+    <>
+      <span role="status" className="muted small">{message}</span>
+      <button className="button compact" onClick={copy}><Icon name="copy" size={16} />Copy fix prompt</button>
+    </>
+  )
+}
+
+export function Results({ runs, input, onRetry }: { runs: Run[]; input?: CodeInput; onRetry?: () => void }) {
   const [tab, setTab] = useState<'results' | 'trace'>('results')
   const [filter, setFilter] = useState<Verdict | null>(null)
   const [open, setOpen] = useState<Finding | null>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const { findings, kinds, errors, notes, active, failed } = combine(runs)
+  const prompt = fixPrompt(runs, input)
   const shown = filter ? findings.filter((f) => f.verdict === filter) : findings
 
   const onKey = (e: KeyboardEvent) => {
@@ -182,7 +196,10 @@ export function Results({ runs, code, onRetry }: { runs: Run[]; code?: string; o
             <section className="panel stack">
               <div className="actions">
                 <h2>{filter ? `${verdictWord(filter, kinds)} (${shown.length})` : `Findings (${shown.length})`}</h2>
-                <button className="button compact" onClick={() => download(runs)}><Icon name="download" size={16} />Export JSON</button>
+                <div className="row wrap">
+                  {prompt && <CopyFixPrompt prompt={prompt} />}
+                  <button className="button compact" onClick={() => download(runs)}><Icon name="download" size={16} />Export JSON</button>
+                </div>
               </div>
               {shown.length > 0 ? (
                 <ul className="findings">
@@ -194,7 +211,7 @@ export function Results({ runs, code, onRetry }: { runs: Run[]; code?: string; o
           </>
         )}
       </div>
-      <EvidenceDrawer finding={open} code={code} word={open ? verdictWord(open.verdict, kinds) : ''} onClose={() => setOpen(null)} />
+      <EvidenceDrawer finding={open} code={input?.code} word={open ? verdictWord(open.verdict, kinds) : ''} onClose={() => setOpen(null)} />
     </div>
   )
 }

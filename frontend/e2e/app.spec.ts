@@ -119,6 +119,70 @@ test('claims and citations are checked in document mode', async ({ page }) => {
   await expect(page.getByRole('dialog')).toContainText('cost 1.2 million crowns')
 })
 
+test('a pasted source gives line numbers, and blank text is no source', async ({ page }) => {
+  await page.goto('/')
+  await page.getByText('Document', { exact: true }).click()
+  await expect(page.getByLabel('Source text')).toBeHidden()
+  await page.getByText('Paste text', { exact: true }).click()
+  await expect(page.getByLabel(/Source document/)).toBeHidden()
+  await page.getByRole('checkbox', { name: /Citations/ }).uncheck()
+  await page.getByLabel('AI-written text').fill('The bridge cost 2.1 million crowns.')
+  await page.getByLabel('Source text').fill('The Marrow Bridge.\n\nThe bridge cost 1.2 million crowns.')
+  await verify(page).click()
+  await expect(page.locator('.finding')).toContainText('Contradicted')
+  await page.getByRole('button', { name: /View evidence/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('Line 3')
+  await expect(page.getByRole('dialog')).toContainText('cost 1.2 million crowns')
+  await accessible(page)
+  await shot(page, 'pasted-evidence')
+  await page.keyboard.press('Escape')
+
+  await page.getByLabel('Source text').fill('  \n ')
+  await verify(page).click()
+  await expect(page.locator('.finding')).toContainText('No source document was given')
+  await expect(page.getByRole('button', { name: 'Copy fix prompt' })).toBeHidden()
+
+  // Each way keeps its own input, and only the chosen one is sent.
+  await page.getByLabel('Source text').fill('The bridge cost 1.2 million crowns.')
+  await page.getByText('Upload file', { exact: true }).click()
+  await verify(page).click()
+  await expect(page.locator('.finding')).toContainText('No source document was given')
+  await page.getByText('Paste text', { exact: true }).click()
+  await expect(page.getByLabel('Source text')).toHaveValue('The bridge cost 1.2 million crowns.')
+})
+
+test('the fix prompt is copied for code and documents', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const copied = async () => {
+    await page.getByRole('button', { name: 'Copy fix prompt' }).click()
+    await expect(page.getByText('Copied', { exact: true })).toBeVisible()
+    return page.evaluate(() => navigator.clipboard.readText())
+  }
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Load example' }).click()
+  const [spec, code] = [await page.getByLabel('Spec *').inputValue(), await page.getByLabel('Python code').inputValue()]
+  await verify(page).click()
+  await expect(page.getByRole('heading', { name: 'Issues found' })).toBeVisible()
+  // The prompt is about what was checked, not about later edits.
+  await page.getByLabel('Python code').fill('edited later')
+  const forCode = await copied()
+  for (const part of [spec, code.trim(), 'requests.post_json()', 'Code, line 12:', 'please check', 'Change nothing else in the code.']) expect(forCode).toContain(part)
+  expect(forCode).not.toContain('edited later')
+
+  await page.getByText('Document', { exact: true }).click()
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('button', { name: 'Load example' }).click()
+  await verify(page).click()
+  await expect(page.locator('.finding', { hasText: '2.1 million' })).toBeVisible()
+  const forText = await copied()
+  for (const part of ['2.1 million', 'cost 1.2 million crowns', 'the year is 2015, not 2009', 'Change nothing else in the text.']) expect(forText).toContain(part)
+
+  // A browser that refuses is reported, not ignored.
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')) })
+  await page.getByRole('button', { name: 'Copy fix prompt' }).click()
+  await expect(page.getByText('The browser did not allow copying')).toBeVisible()
+})
+
 test('citations alone, and claims without a source are unverified', async ({ page }) => {
   await page.goto('/')
   await page.getByText('Document', { exact: true }).click()

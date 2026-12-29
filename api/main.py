@@ -21,7 +21,7 @@ from agents.spec_deviation_checker import TestCase
 from api import runs
 from api.schemas import CitationsRequest, CodeCheckRequest, RunCreated, RunOut, RunSummary, Trace
 from documents.citations import check_citations
-from documents.extract import DocumentError, extract
+from documents.extract import DocumentError, extract, pasted
 from documents.pipeline import check_claims
 from eval import results_file
 from services import findings as fmt
@@ -80,13 +80,15 @@ def check_code(body: CodeCheckRequest):
 def check_document_claims(
     text: str = Form(min_length=1, max_length=config.MAX_TEXT_CHARS),
     source: UploadFile | None = File(default=None),
+    source_pasted: bool = Form(default=False),
 ):
     document = None
     if source is not None and source.filename:
         # Extract now, so that an unusable file is an immediate, clear error.
         # Closing deletes the temporary copy; only the text is used after this.
         try:
-            document = extract(source.filename, source.file.read(config.MAX_UPLOAD_BYTES + 1))
+            content = source.file.read(config.MAX_UPLOAD_BYTES + 1)
+            document = pasted(content) if source_pasted else extract(source.filename, content)
         except DocumentError as e:
             raise HTTPException(422, str(e)) from e
         finally:

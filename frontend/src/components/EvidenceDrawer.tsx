@@ -52,7 +52,7 @@ export function EvidenceDrawer({ finding, code, word, onClose }: {
           <div className="stack">
             <h3>{finding.check === 'claims' ? 'Passage from the source' : finding.check === 'citations' ? 'What the index says' : 'Code'}</h3>
             {code && line ? <CodeView code={code} line={line} />
-              : <p className={`inset passage ${line ? 'mono' : ''}`}>{finding.evidence}</p>}
+              : <p className={`inset passage ${line && finding.check !== 'claims' ? 'mono' : ''}`}>{finding.evidence}</p>}
           </div>
         </div>
       )}

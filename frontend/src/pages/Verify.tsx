@@ -3,6 +3,7 @@ import { api, type CodeCheck, type Health } from '../api'
 import { Results } from '../components/Results'
 import { RightColumn } from '../components/RightColumn'
 import { CODE_EXAMPLE, DOCUMENT_EXAMPLE } from '../examples'
+import type { CodeInput } from '../fixPrompt'
 import { Icon, VerdictIcon } from '../icons'
 import { CHECKS } from '../labels'
 import { useRuns } from '../useRuns'
@@ -12,7 +13,7 @@ const MODE_CHECKS: Record<Mode, string[]> = {
   code: ['fabricated_api', 'scope_creep', 'spec_deviation'],
   document: ['claims', 'citations'],
 }
-const EMPTY = { spec: '', code: '', testCases: '', text: '' }
+const EMPTY = { spec: '', code: '', testCases: '', text: '', sourceText: '' }
 
 function parseTestCases(text: string): unknown[] {
   if (!text.trim()) return []
@@ -29,10 +30,11 @@ function parseTestCases(text: string): unknown[] {
 export function Verify({ health }: { health: Health | null }) {
   const [mode, setMode] = useState<Mode>('code')
   const [input, setInput] = useState(EMPTY)
+  const [paste, setPaste] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [off, setOff] = useState<string[]>([])
   const [ids, setIds] = useState<string[]>([])
-  const [submitted, setSubmitted] = useState<{ code?: string; retry: () => void }>({ retry: () => {} })
+  const [submitted, setSubmitted] = useState<{ input?: CodeInput; retry: () => void }>({ retry: () => {} })
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -54,16 +56,17 @@ export function Verify({ health }: { health: Health | null }) {
 
   function start() {
     // A retry repeats exactly what was submitted, even if the form has changed.
-    const job = { mode, input, file, checks: MODE_CHECKS[mode].filter((c) => !off.includes(c)) }
+    const source = paste ? (input.sourceText.trim() ? input.sourceText : null) : file
+    const job = { mode, input, source, checks: MODE_CHECKS[mode].filter((c) => !off.includes(c)) }
     const run = async () => {
       setError(null)
       setSending(true)
       try {
         const requests = job.mode === 'code'
           ? [api.checkCode({ spec: job.input.spec, code: job.input.code, test_cases: parseTestCases(job.input.testCases), checks: job.checks as CodeCheck[] })]
-          : job.checks.map((c) => (c === 'claims' ? api.checkClaims(job.input.text, job.file) : api.checkCitations(job.input.text)))
+          : job.checks.map((c) => (c === 'claims' ? api.checkClaims(job.input.text, job.source) : api.checkCitations(job.input.text)))
         const created = await Promise.all(requests)
-        setSubmitted({ code: job.mode === 'code' ? job.input.code : undefined, retry: run })
+        setSubmitted({ input: job.mode === 'code' ? { spec: job.input.spec, code: job.input.code } : undefined, retry: run })
         setIds(created.map((r) => r.run_id))
       } catch (e) {
         setError((e as Error).message)
@@ -85,8 +88,8 @@ export function Verify({ health }: { health: Health | null }) {
   function loadExample() {
     if (mode === 'code') setInput((i) => ({ ...i, ...CODE_EXAMPLE }))
     else {
-      setInput((i) => ({ ...i, text: DOCUMENT_EXAMPLE.text }))
-      chooseFile(DOCUMENT_EXAMPLE.source())
+      setInput((i) => ({ ...i, text: DOCUMENT_EXAMPLE.text, ...(paste && { sourceText: DOCUMENT_EXAMPLE.sourceText }) }))
+      if (!paste) chooseFile(DOCUMENT_EXAMPLE.source())
     }
   }
 
@@ -133,7 +136,20 @@ export function Verify({ health }: { health: Health | null }) {
           </div>
         </div>
         <div className="stack" hidden={mode !== 'document'}>
-          <div className="field">
+          <fieldset className="segmented">
+            <legend className="sr-only">How to add the source</legend>
+            {([[false, 'Upload file'], [true, 'Paste text']] as const).map(([value, name]) => (
+              <label key={name}>
+                <input className="sr-only" type="radio" name="source-kind" checked={paste === value} onChange={() => setPaste(value)} />{name}
+              </label>
+            ))}
+          </fieldset>
+          <div className="field" hidden={!paste}>
+            <label htmlFor="source-text">Source text</label>
+            <textarea id="source-text" value={input.sourceText} onChange={set('sourceText')} rows={6} placeholder="Paste the source the text was written from" aria-describedby="source-text-help" />
+            <p id="source-text-help" className="muted small">Left blank, every claim is “Unverified”. Evidence is shown with line numbers.</p>
+          </div>
+          <div className="field" hidden={paste}>
             <label htmlFor="source">Source document (PDF, DOCX, TXT or MD)</label>
             <input id="source" ref={fileInput} type="file" accept=".pdf,.docx,.txt,.md" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-describedby="source-help" />
             <p id="source-help" className="muted small">Without a source, every claim is “Unverified”. The file is deleted once its text is read.</p>
@@ -168,7 +184,7 @@ export function Verify({ health }: { health: Health | null }) {
           <div><h2>The check could not start</h2><p>{problem}</p><p className="muted small">Your input is still in the form.</p></div>
         </section>
       ) : polled.runs.length > 0 ? (
-        <Results key={ids.join()} runs={polled.runs} code={submitted.code} onRetry={submitted.retry} />
+        <Results key={ids.join()} runs={polled.runs} input={submitted.input} onRetry={submitted.retry} />
       ) : ids.length > 0 || sending ? (
         <section className="panel row" role="status"><span className="spinner" />Starting…</section>
       ) : (
