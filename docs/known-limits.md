@@ -22,6 +22,8 @@
 - Test cases need inputs and outputs that JSON can express. The sandbox has the
   standard library, numpy and requests. Code that needs anything else is judged
   by the model instead, and the result says so.
+- The sandbox has no writable folder and no shared memory. Code that needs one,
+  such as `multiprocessing` locks, fails its test cases there.
 - The sandbox protects your computer, not the verdict: hostile code could fake
   its own test result inside the container.
 

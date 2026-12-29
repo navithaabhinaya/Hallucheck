@@ -39,7 +39,18 @@ def test_infinite_loop_is_stopped(monkeypatch):
 @pytest.mark.parametrize("path", ["/evil.txt", "/tmp/evil.txt", "/dev/shm/evil.txt", "/var/tmp/evil.txt"])
 def test_file_write_is_blocked(path):
     outcome = run(f"def f():\n    open({path!r}, 'w').write('x')\n    return 'written'", (), "written")
-    assert "Read-only file system" in outcome["failures"][0] or "Permission denied" in outcome["failures"][0]
+    assert "failures" in outcome, f"The code did not run to the end: {outcome}"
+    assert outcome["failures"], f"The sandbox let submitted code write to {path}"
+    # A folder that does not exist cannot be written to either.
+    blocked = ("Read-only file system", "Permission denied", "No such file or directory")
+    assert any(reason in outcome["failures"][0] for reason in blocked), outcome["failures"][0]
+
+
+@pytest.mark.parametrize("engine", ["/usr/bin/docker", "/usr/bin/podman"])
+def test_both_engines_get_the_options_that_block_writes(engine):
+    command = client.command(engine, "name")
+    assert "--read-only" in command and command[command.index("--ipc") + 1] == "none"
+    assert ("--read-only-tmpfs=false" in command) == engine.endswith("podman")  # Docker has no such option
 
 
 @real

@@ -3,7 +3,7 @@ name: HalluCheck CI
 # The LLM checks cost Gemini quota (the free tier allows few requests a day),
 # so every push runs only what needs no key: tests with a fake LLM, the
 # deterministic gate and the browser tests. The full gate, with real LLM
-# calls, runs weekly or by hand.
+# calls, runs only when started by hand (Actions > HalluCheck CI > Run workflow).
 
 on:
   push:
@@ -11,8 +11,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -72,7 +70,7 @@ jobs:
   full-gate:
     name: Full gate with real LLM calls
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

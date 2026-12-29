@@ -5,7 +5,7 @@ The container has no network, a read-only filesystem, no environment from the
 host, an unprivileged user, and limits on time, memory and processes. The job
 goes in on stdin, so no host directory is ever mounted.
 
-Works with Docker or Podman, which take the same options.
+Works with Docker or Podman. They take the same options, except where noted.
 """
 
 import json
@@ -70,6 +70,9 @@ def command(engine: str, name: str) -> list:
         engine, "run", "--rm", "--interactive", "--name", name,
         "--network", "none",
         "--read-only",
+        # Docker keeps /dev/shm writable even with --read-only. "none" leaves it unmounted.
+        "--ipc", "none",
+        # Podman alone would add writable folders such as /tmp to a read-only container.
         *(["--read-only-tmpfs=false"] if Path(engine).name == "podman" else []),
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--memory", config.SANDBOX_MEMORY, "--memory-swap", config.SANDBOX_MEMORY,

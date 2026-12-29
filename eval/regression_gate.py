@@ -30,7 +30,7 @@ Design decisions worth defending in an interview:
   tier: 20 requests/day). Running this on EVERY push would burn quota fast
   and could make CI flaky simply from hitting rate limits. The workflow is
   deliberately scoped to run the fast, deterministic check on every push,
-  and the full LLM-based gate only on manual trigger or a scheduled cadence.
+  and the full LLM-based gate only when started by hand.
   Even then, --full keeps to the "core" golden cases so that it fits the free
   quota; --all-cases runs the whole set when there is quota for it.
 
