@@ -2,6 +2,8 @@
 
 import json
 import re
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -158,11 +160,30 @@ def test_a_tie_uses_the_harder_baseline():
 
 
 def test_report_examples_include_every_kind_of_mistake():
-    from eval.report import examples
+    from eval.metrics import examples
 
     assert examples(list("abcdef"), list("XY"), ["u"]) == ["a", "b", "X", "Y", "u"]
     assert examples(["a"], list("VWXYZ"), []) == ["a", "V", "W", "X", "Y"]
     assert examples([], [], ["u"]) == ["u"]
+
+
+def test_committed_results_hold_only_a_few_short_dataset_excerpts():
+    """The benchmark datasets themselves must stay out of the repo."""
+    def texts(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, (dict, list)):
+            for v in value.values() if isinstance(value, dict) else value:
+                yield from texts(v)
+
+    for path in Path("eval/results").glob("*.json"):
+        if path.name == "latest.json":
+            continue  # our own cases
+        result = json.loads(path.read_text())
+        assert "wrong" not in result and len(result.get("mistakes", {}).get("examples", [])) <= 5, path
+        assert all(len(t) <= 230 for t in texts(result)), path
+    tracked = subprocess.run(["git", "ls-files", "data"], capture_output=True, text=True).stdout.split()
+    assert all(p.startswith("data/sample_docs/") for p in tracked)
 
 
 def test_a_score_no_better_than_guessing_is_called_that():

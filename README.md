@@ -83,6 +83,8 @@ To check every pull request of a project, copy
 
 | Check | Sample | Precision (95% CI) | Recall (95% CI) | F1 (95% CI) | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- |
+| Spec deviation, model only | 200 of 200 functions | 65.8% (56.8% to 73.8%) | 77.0% (67.8% to 84.2%) | 71.0% (63.7% to 77.5%) | `ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)` | 2026-12-29 |
+| Claims, on RAGTruth | 155 claims from 30 of 1775 responses | 15.8% (0.0% to 33.3%) | 75.0% (0.0% to 100.0%) | 26.1% (0.0% to 48.0%) | `ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)` | 2026-12-29 |
 
 The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of the rate: 0.0% to 1.4%). Only 44 of the samples use a library at all, so this says little about heavy library code. No model is involved.
 
@@ -91,9 +93,34 @@ The fabricated-API check raised 0 false alarms on 264 correct samples (95% CI of
 | Check | Cases | Held-out labels | Precision | Recall | F1 | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fabricated API check | 35 | 28 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
+| Scope creep check | 31 | 24 | 100.0% | 100.0% | 100.0% | `ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)` | 2026-12-29 |
+| Spec deviation check | 31 | 10 | 83.3% | 100.0% | 90.9% | 20 verdicts by test runs, 10 by `ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)`, 1 by the parser (syntax error) | 2026-12-29 |
+| Claims check | 8 | 14 | 100.0% | 100.0% | 100.0% | `ollama/qwen3:4b (4.0B, Q4_K_M, digest 359d7dd4bcda)` | 2026-12-29 |
 | Citations check | 24 | 12 | 100.0% | 100.0% | 100.0% | no model, lookups only | 2026-12-28 |
 
-**Not measured: Gemini (`gemini-3.6-flash`) and Groq (`openai/gpt-oss-20b`) and Ollama (`qwen3:4b`).** Gemini is the default provider, so the scores here do not describe the default setup.
+**Checks that ask a model, in detail**
+
+| Check and data | Unverified | Accuracy | Precision | Recall | F1 | Most common answer | F1 of flagging everything |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Spec deviation, code benchmark | 26 of 200 (13.0%) | 60.0% | 65.8% (56.8% to 73.8%) | 77.0% (67.8% to 84.2%) | 71.0% (63.7% to 77.5%) | always "fail": accuracy 50.0%, F1 66.7% | 66.7% |
+| Claims, RAGTruth | 12 of 155 (7.7%) | 80.6% | 15.8% (0.0% to 33.3%) | 75.0% (0.0% to 100.0%) | 26.1% (0.0% to 48.0%) | always "supported": accuracy 97.4%, F1 0.0% | 5.0% |
+| Spec deviation, own cases, only those the model judged (both splits) | 0 of 10 (0.0%) | 90.0% | 83.3% | 100.0% | 90.9% | always "fail": accuracy 50.0%, F1 66.7% | 66.7% |
+| Claims, own cases, held out | 0 of 14 (0.0%) | 100.0% | 100.0% | 100.0% | 100.0% | always "contradicted": accuracy 35.7%, F1 78.3% | 78.3% |
+| Scope creep, own cases, held out | 0 of 24 (0.0%) | 100.0% | 100.0% | 100.0% | 100.0% | always "in scope": accuracy 70.8%, F1 0.0% | 45.2% |
+
+**How unverified cases are counted.** "Unverified" (or "uncertain") never counts
+as flagged, and no case is left out of a score:
+
+- On a real problem it is a miss, so it lowers recall and F1.
+- On something fine it is not a false alarm, so precision does not change.
+- Either way it counts as wrong in accuracy.
+
+**What to compare with.** "Most common answer" is what you would score by always
+giving the label that occurs most, without looking. If that label is "fine",
+nothing is ever flagged and its F1 is 0%, which is easy to beat. So the last
+column also gives the F1 of flagging everything.
+
+**Not measured: Gemini (`gemini-3.6-flash`) and Groq (`openai/gpt-oss-20b`).** Gemini is the default provider, so the scores here do not describe the default setup.
 <!-- end of results -->
 
 The method, the sources, the cases it gets wrong and how to repeat the

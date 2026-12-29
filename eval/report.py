@@ -11,6 +11,7 @@ from pathlib import Path
 
 import config
 from eval import results_file
+from eval.metrics import shorten
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT, README = ROOT / "docs" / "evaluation.md", ROOT / "README.md"
@@ -34,8 +35,7 @@ def table(header: list, rows: list) -> str:
 
 
 def cell(text: str, limit: int = 220) -> str:
-    text = " ".join(str(text).split()).replace("|", "\\|")
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+    return shorten(text, limit).replace("|", "\\|")
 
 
 def model_of(r: dict) -> str:
@@ -150,19 +150,8 @@ def summary(own: dict, public: dict) -> str:
                         "**Checks that ask a model, in detail**", model_table(own, public), HOW_COUNTED, not_measured(own, public)]).strip()
 
 
-def examples(missed: list, alarms: list, undecided: list) -> list:
-    """Up to 5, in the order they were drawn, not picked by hand: missed problems
-    first, but at least one of every kind that occurred."""
-    chosen = missed[:5 - min(len(alarms), 2) - min(len(undecided), 1)] + alarms[:2] + undecided[:1]
-    rest = [w for w in missed + alarms + undecided if w not in chosen]
-    return (chosen + rest)[:5]
-
-
 def code_section(r: dict) -> str:
-    wrong = r["wrong"]
-    missed = [w for w in wrong if w["expected"] == "fail" and w["verdict"] == "pass"]
-    alarms = [w for w in wrong if w["expected"] == "pass" and w["verdict"] == "fail"]
-    undecided = [w for w in wrong if w["verdict"] == "uncertain"]
+    wrong = r["mistakes"]
     return f"""## Spec deviation: 200 real AI-written functions
 
 The model got only the spec and the code. It never saw the tests, the label or
@@ -180,10 +169,10 @@ which model wrote the code. "Positive" means "this function is wrong".
 These scores are for the model's judgment alone. In normal use, test cases
 settle the question whenever you give any, and the model is only the fallback.
 
-It got {len(wrong)} wrong: {len(missed)} wrong functions passed, {len(alarms)} correct functions flagged,
-{len(undecided)} left undecided. Examples, in the order they were drawn:
+It got {r['total'] - r['correct']} wrong: {wrong['missed']} wrong functions passed, {wrong['false_alarms']} correct functions flagged,
+{wrong['undecided']} left undecided. Examples, in the order they were drawn:
 
-{table(["Case", "Spec", "Truth", "Verdict", "The model's reason"], [[w["id"], cell(w["spec"]), w["expected"], w["verdict"], cell(w["reason"])] for w in examples(missed, alarms, undecided)])}
+{table(["Case", "Spec", "Truth", "Verdict", "The model's reason"], [[w["id"], cell(w["spec"]), w["expected"], w["verdict"], cell(w["reason"])] for w in wrong["examples"]])}
 """
 
 
@@ -214,10 +203,8 @@ Because the benchmark prompted this change, its new score is not fully independe
 
 
 def claims_section(r: dict) -> str:
-    problems = [w for w in r["wrong"] if w["expected"] != "supported"]
-    missed = [w for w in problems if w["actual"] == "supported"]
-    undecided = [w for w in problems if w["actual"] == "unverified"]
-    alarms = [w for w in r["wrong"] if w["expected"] == "supported"]
+    wrong = r["mistakes"]
+    hallucinated = r["true_positives"] + r["false_negatives"]
     return f"""## Claims: RAGTruth
 
 - Sample: {r['responses']} of {r['dataset_size']} good-quality question-answering and summary responses from the test split,
@@ -226,6 +213,8 @@ def claims_section(r: dict) -> str:
 - Unverified: {unverified(r)}, of which {r['unverified']['on_problems']} were hallucinated claims and count as misses
 - Precision {with_range(r, 'precision')}, recall {with_range(r, 'recall')}, F1 {with_range(r, 'f1')}
 - Accuracy {with_range(r, 'accuracy')}. Here the exact verdict has to match
+- **Only {hallucinated} of the {r['claims']} claims are hallucinated** by RAGTruth's labels, so recall and F1 rest on
+  very few cases. Precision says more: {r['false_positives']} of {r['true_positives'] + r['false_positives']} flags were on claims labelled as fine
 - Most common answer, {baseline(r)}
 - {verdict_on(r)}
 
@@ -237,10 +226,10 @@ verdict. Record-to-text responses are left out, because their sources are not
 documents. Claims from one response are not independent, so the intervals
 come from resampling whole responses.
 
-It got {len(r['wrong'])} wrong on that question: {len(missed)} hallucinated claims called supported, {len(undecided)} hallucinated
-claims left unverified, {len(alarms)} good claims flagged. Examples, in the order they were drawn:
+It got {wrong['missed'] + wrong['undecided'] + wrong['false_alarms']} wrong on that question: {wrong['missed']} hallucinated claims called supported, {wrong['undecided']} hallucinated
+claims left unverified, {wrong['false_alarms']} good claims flagged. Examples, in the order they were drawn:
 
-{table(["Claim", "Truth", "Verdict"], [[cell(w["item"]), w["expected"], w["actual"]] for w in examples(missed, alarms, undecided)])}
+{table(["Claim", "Truth", "Verdict"], [[cell(w["item"]), w["expected"], w["actual"]] for w in wrong["examples"]])}
 """
 
 
@@ -342,7 +331,13 @@ Code samples from Collu-Bench (BSD-3-Clause-Clear),
 https://huggingface.co/datasets/lt-asset/collu-bench. Our subset: 200 Python
 samples, 100 correct, 100 wrong, one per task, seed 42, only rows whose label
 agreed with their tests. Our scores cannot be compared with the paper's: they
-detect lines, we judge whole functions.
+detect lines, we judge whole functions. The tasks originally come from
+[MBPP](https://github.com/google-research/google-research/tree/master/mbpp)
+(138; CC BY 4.0; Austin et al., "Program Synthesis with Large Language Models",
+2021, https://arxiv.org/abs/2108.07732) and
+[HumanEval](https://github.com/openai/human-eval) (62; MIT; Chen et al.,
+"Evaluating Large Language Models Trained on Code", 2021,
+https://arxiv.org/abs/2107.03374).
 
 **HumanEvalPack** (MIT). Muennighoff et al., "OctoPack: Instruction Tuning Code
 Large Language Models", 2023, https://arxiv.org/abs/2308.07124. Data:

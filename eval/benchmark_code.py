@@ -21,7 +21,7 @@ from pathlib import Path
 
 import config
 from agents.spec_deviation_checker import _extract_function_source, _used_code, run_llm_judge
-from eval.metrics import context
+from eval.metrics import context, mistakes
 from eval.stats import with_intervals
 from services.llm import exact_model
 from services.runtime import RunContext, use_run
@@ -56,8 +56,11 @@ def summarise(rows: list, dataset_size: int, specs: dict) -> dict:
         "max_answer_tokens": config.SPEC_DEVIATION_MAX_TOKENS,
         "cut_off": sum(UNREADABLE in r["reason"] for r in rows),
         "date": date.today().isoformat(),
-        "wrong": [{**{k: r[k] for k in ("id", "expected", "verdict", "reason")}, "spec": specs.get(r["id"], "")}
-                  for r in rows if r["verdict"] != r["expected"]],
+        "mistakes": mistakes(*([{**{k: r[k] for k in ("id", "expected", "verdict", "reason")}, "spec": specs.get(r["id"], "")}
+                                for r in rows if fits(r["expected"], r["verdict"])] for fits in (
+            lambda truth, verdict: (truth, verdict) == ("fail", "pass"),
+            lambda truth, verdict: (truth, verdict) == ("pass", "fail"),
+            lambda truth, verdict: verdict == "uncertain"))),
     })
     return result
 
@@ -94,9 +97,9 @@ def main() -> None:
     # The first 100 are also scored alone, to compare with the superseded run (docs/evaluation.md).
     first = {r["id"] for r in order[:100]}
     summary["first_100"] = {k: v for k, v in summarise([r for r in rows if r["id"] in first], len(dataset), {}).items()
-                            if k != "wrong"}
+                            if k != "mistakes"}
     Path("eval/results/benchmark_code.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in summary.items() if k not in ("wrong", "first_100")}, indent=2))
+    print(json.dumps({k: v for k, v in summary.items() if k not in ("mistakes", "first_100")}, indent=2))
 
 
 if __name__ == "__main__":

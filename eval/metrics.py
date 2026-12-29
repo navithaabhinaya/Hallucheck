@@ -55,6 +55,26 @@ def context(rows: list, positive) -> dict:
     }
 
 
+def shorten(text: str, limit: int = 220) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+
+
+def examples(missed: list, alarms: list, undecided: list) -> list:
+    """Up to 5, in the order they were drawn, not picked by hand: missed problems
+    first, but at least one of every kind that occurred."""
+    chosen = missed[:5 - min(len(alarms), 2) - min(len(undecided), 1)] + alarms[:2] + undecided[:1]
+    rest = [w for w in missed + alarms + undecided if w not in chosen]
+    return (chosen + rest)[:5]
+
+
+def mistakes(missed: list, alarms: list, undecided: list) -> dict:
+    """How many benchmark cases went wrong, and a few short examples. Result files
+    are committed, and the datasets are not ours to republish, so nothing more is kept."""
+    return {"missed": len(missed), "false_alarms": len(alarms), "undecided": len(undecided),
+            "examples": [{k: shorten(v) for k, v in w.items()} for w in examples(missed, alarms, undecided)]}
+
+
 def summarise(rows: list, positive, cases: int) -> dict:
     """Overall metrics, the same per split, and the rows that were wrong."""
     return {

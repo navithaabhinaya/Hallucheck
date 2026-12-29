@@ -25,7 +25,7 @@ from pathlib import Path
 
 import config
 from documents.claims import split_claims
-from eval.metrics import context
+from eval.metrics import context, mistakes
 from eval.progress import Progress, QuotaReached
 from eval.scorer_claims import PROBLEMS, judge
 from eval.stats import cluster_intervals
@@ -84,10 +84,13 @@ def main() -> None:
         "dataset_size": len(responses), "responses": done, "claims": len(rows), "sample_seed": SEED,
         "model": exact_model(), "prompt_version": config.version_of("claims"),
         "date": date.today().isoformat(),
-        "wrong": [r for r in rows if (r["expected"] in PROBLEMS) != (r["actual"] in PROBLEMS)],
+        "mistakes": mistakes(
+            [r for r in rows if r["expected"] in PROBLEMS and r["actual"] == "supported"],
+            [r for r in rows if r["expected"] not in PROBLEMS and r["actual"] in PROBLEMS],
+            [r for r in rows if r["expected"] in PROBLEMS and r["actual"] == "unverified"]),
     }
     Path("eval/results/benchmark_claims.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in summary.items() if k != "wrong"}, indent=2))
+    print(json.dumps({k: v for k, v in summary.items() if k != "mistakes"}, indent=2))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 ## Results
 - **An AI judgment can be wrong, in both directions.** See the error rates in
   [evaluation.md](evaluation.md). A test run or a lookup is more reliable.
+- **The spec-deviation judgment is weak without test cases**, at least with the
+  small local model. It often calls correct code wrong.
 - **Gemini and Groq were not scored.** No key was available, so the measured
   LLM scores are for a small local model. Both clients are tested with fake
   replies only.
@@ -25,7 +27,11 @@
 
 ## Documents
 - Scanned PDFs are refused, because they have no text to read.
+- With the small local model, most flags on real summaries were false alarms
+  (RAGTruth). Read the evidence before you act on one.
 - A sentence with two facts is one claim, and is supported only if both are.
+- Text is split into sentences by rules. An unusual abbreviation, such as "D.C.",
+  can cut a sentence in two.
 - Passages are found by shared words. A claim that says the same in entirely
   different words can come out as unsupported.
 - With no source, every claim is unverified. HalluCheck does not search the web.
